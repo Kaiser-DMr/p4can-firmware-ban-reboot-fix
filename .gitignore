@@ -1,0 +1,12 @@
+# Build artifacts
+source/**/build/
+source/**/*.merged.bin
+source/**/*.elf
+source/**/*.map
+source/**/*.bin
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
