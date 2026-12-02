@@ -5,7 +5,7 @@
 > 开启「封禁车辆」或「恢复 TLSSC」之后，车机不再频繁重启，也不用每次人工重启车机。
 > 基于 P4-CAN Universal **v3.35.3** 源码重编，附带前后灯爆闪（App 一键触发），兼容 **P4CAN Companion** App。
 
-[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr2-blue)](../../releases)
+[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr3-blue)](../../releases)
 [![Base](https://img.shields.io/badge/base-P4--CAN%20Universal%203.35.3-lightgrey)](https://github.com/06066060606060/P4can-universal-unlock)
 [![App](https://img.shields.io/badge/app-P4CAN%20Companion%203.60%2B-green)](https://github.com/Kaiser-DMr/p4can-companion)
 [![License](https://img.shields.io/badge/license-GPLv3-orange)](LICENSE)
@@ -36,7 +36,7 @@
 
 固件基线是上游 `06066060606060/P4can-universal-unlock` 的 **3.35.3**（目前最新公开源码），在此之上合并了两组改动：
 
-1. **封禁 / TLSSC 恢复重启修复**（`eap_norestart.h`，代号 `eapnr2`）——本仓库的主题
+1. **封禁 / TLSSC 恢复重启修复**（`eap_norestart.h`，代号 `eapnr3`）——本仓库的主题
 2. **前大灯爆闪 + 后雾灯爆闪**（`headlight_strobe.h` / `rear_fog_strobe.h`），带 HTTP 接口，App 可一键触发
 
 配套 App：**[P4CAN Companion](https://github.com/Kaiser-DMr/p4can-companion)**（3.60 起支持爆闪页面，3.69 起显示补发状态）。
@@ -45,14 +45,14 @@
 
 ## 下载
 
-### 推荐：`eapnr2`（爆闪 + 封禁重启修复）
+### 推荐：`eapnr3`（爆闪 + 封禁重启修复）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr2-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr2-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,571,184 | `338f7ad7e9c7` |
-| [`P4CAN-v3.35.3-eapnr2-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr2-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,569,440 | `5663635272dc` |
-| [`P4CAN-v3.35.3-eapnr2-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr2-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,566,384 | `299f23ce6d19` |
-| [`P4CAN-v3.35.3-eapnr2-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr2-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,566,440 | `a918859f0ae1` |
+| [`P4CAN-v3.35.3-eapnr3-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,573,056 | `7c50ff8c0166` |
+| [`P4CAN-v3.35.3-eapnr3-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,571,312 | `3bea7e1343ed` |
+| [`P4CAN-v3.35.3-eapnr3-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,568,256 | `31c7f49c7aa3` |
+| [`P4CAN-v3.35.3-eapnr3-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,566,512 | `662513d2a77a` |
 
 完整校验和见 [`firmware/SHA256SUMS.txt`](firmware/SHA256SUMS.txt)：
 
@@ -71,7 +71,7 @@ shasum -a 256 -c SHA256SUMS.txt
 | [`P4CAN-v3.35.3-strobe-app-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-strobe-app-OTA-REV3.X.bin) | P4 v3.x | English | 1,563,680 |
 | [`P4CAN-v3.35.3-strobe-app-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-strobe-app-OTA-REV1.X.bin) | P4 v1.x | English | 1,561,920 |
 
-版本号：`v3.35.3-strobe1-eapnr2` / `-zh`（eapnr2），`v3.35.3-strobe1` / `-zh`（strobe-app）。
+版本号：`v3.35.3-strobe1-eapnr3` / `-zh`（eapnr3），`v3.35.3-strobe1` / `-zh`（strobe-app）。
 
 ---
 
@@ -83,51 +83,56 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ## 根因
 
-车机在**冷启动时只读一次** DAS 配置（CAN ID `0x331`）。固件原来的 `chinaRestoreEcho` 逻辑是「车端发 0x331 → 读改写 → 补发」，取决于时机：
+车机在**自己启动时只读一次** DAS 配置（CAN ID `0x331`，6 字节）。固件原来的 `chinaRestoreEcho` 是「车端发 0x331 → 读改写 → 补发」：车机读配置那一刻总线上若没有改写过的帧，就锁存封禁，必须人工重启车机。
 
-1. 车机读配置那一刻总线上若没有改写过的 `0x331`，就锁存原厂「封禁」，必须人工重启车机再读一次。
-2. 早期版本（`eapnr1`）的补发窗口在**运行中打开恢复**时也会立刻启动：60 秒内以 10 Hz 向已经唤醒的车机连续写 `0x331`。车机把持续变化的配置当成需要重载，反而触发重启。
-3. `eapnr1` 关掉再打开会重新开窗，所以表现为「老是容易重启」。
+之前的补发版本又引入了新的重启原因：
 
-## 修复内容
+| 版本 | 问题 |
+|---|---|
+| eapnr1 | 运行中打开恢复就开窗，向已唤醒的车机 10 Hz 连写 60 s；开关一次重开一次 |
+| eapnr2 | 补发帧按 **8 字节**发（原车 6 字节）；P4 上电不管车是否休眠都连发 60 s；P4 软件重启 / OTA 也开窗；P4 常电时之后的车辆唤醒都不补；原车帧间隔 > 2 s 时交替注入 |
 
-`source/*/eap_norestart.h`（代号 `eapnr2`）：
+## 修复内容（eapnr3）
 
-| # | 改动 | 效果 |
-|---|---|---|
-| 1 | `eapNrLoad()` 在上电时读取 `chinaRestoreEnabled`，记入 `eapNrBootEligible` | 只有「本次上电就已开启恢复」才有补发资格 |
-| 2 | 运行中打开恢复**不补发** | 不会向已唤醒的车机连续写 `0x331`，不再诱发重启 |
-| 3 | 窗口只开一次：60 s 或 600 帧后置 `eapNrWindowDone` | 切换开关不会重置窗口，不会无限重开 |
-| 4 | 车端自己开始发 `0x331`（2 s 内新鲜）立即让位 | 回到正常的读-改-重发，不抢总线 |
-| 5 | 新增状态字段 `bootEligible` / `windowDone` | App 维护模式可直接看到补发资格与窗口状态 |
+补发只在「**车辆刚从休眠或断电醒来**」时进行，默认开启，不需要任何开关或手动重启设备：
 
-补发失败原因也做了区分：`replayBusy`（让位给爆闪 / AP，不是故障）、`replayFail`、缓存为空等。
+| # | 规则 |
+|---|---|
+| 1 | 开窗：CHASSIS 总线安静 ≥ 10 s 后出现第一帧报文；P4 断电上电视为刚经历过安静 |
+| 2 | 不开窗：P4 软件重启、OTA、看门狗、运行中切换开关、唤醒第一批报文已有车端 0x331 |
+| 3 | 结束：看到车端 0x331 / 60 s / 600 帧 / 总线再次安静 1 s / 关闭开关，任一即停 |
+| 4 | 帧格式固定 6 字节，只缓存 CHASSIS 总线上的 0x331 |
+| 5 | 缓存写 NVS 放到 `loop()`，不阻塞 CAN 任务；启动时删除 eapnr1/2 的 8 字节旧缓存 |
+
+详细说明见 [`docs/封禁重启修复-eapnr3.md`](docs/封禁重启修复-eapnr3.md)。
 
 ## 使用步骤
 
 1. 刷入与芯片匹配的包（P4 **v3.x** → `REV3`，**v1.x** → `REV1`，不确定先试 REV3）
-2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr2` 或 `v3.35.3-strobe1-eapnr2-zh`
-3. App → 系统 → 维护模式，打开「恢复红绿灯 / 停车标志辅助（TLSSC）」
-4. **重启一次 P4 设备**（App 系统页「重启设备」），让 `bootEligible` 变 `true`
-5. 车辆熄火 → 上电，让总线出现至少一帧车端 `0x331`
-6. App → 维护模式 →「EAP 补发状态」应看到：
-   - 本次上电可补发：**是**
-   - 缓存：`1B…`
-   - 补发 / 成功：数值增长
-   - 补发窗口：进行中 → 已结束
-7. 之后正常上电即可，不再需要人工重启车机
+2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr3` 或 `-eapnr3-zh`
+3. App 或网页（设置 → 服务模式）打开「恢复 TLSSC」
+4. 正常用车。车辆第一次发出 0x331 后 P4 自动建立缓存，之后每次车辆唤醒自动补发
 
-> 关键：第 4 步那次设备重启不能省。运行中打开恢复在本版本里**故意不补发**，这是修复的一部分，不是 bug。
+> 从 eapnr2 升级：旧缓存长度错误会被删除，升级后第一次唤醒不会补发，下一次开始生效。
 
 ## 状态判读
 
-| 现象 | 含义 | 处理 |
-|---|---|---|
-| 本次上电可补发：**否** | 恢复是在设备上电后才打开的 | 重启一次 P4 设备 |
-| 缓存为空 | 车辆还没发过 `0x331`，或恢复开关没开 | 先启动车辆，再开恢复 |
-| 补发成功一直为 0 | 看 `replayFail` / `replayBusy` | `busy` 是让位给爆闪或 AP，正常 |
-| 窗口已结束但车机仍重启 | 车机读配置时 P4 还没上线 | 让 P4 与车辆同时上电，或先给 P4 供电再启动车辆 |
-| 刷完仍是旧版本号 | 选错了包或选到 `.merged.bin` | 重新选 `-OTA-REV*.X.bin` |
+`GET /api/service-mode/stats` → `eapNr`（App 维护模式「EAP 补发状态」）：
+
+| 字段 | 正常值 |
+|---|---|
+| `version` | `3` |
+| `cacheLen` / `cacheHex` | `6` / 以 `1B` 开头 |
+| `armReason` | `wake` 或 `poweron`（本轮开过窗），`none` 表示车一直醒着 |
+| `endReason` | 通常为 `stock`（车端 0x331 已接管） |
+| `burst` / `replayOk` | 一次唤醒几帧到几十帧 |
+
+| 现象 | 处理 |
+|---|---|
+| `cacheValid=false` | 刚升级或恢复没开，等车端发一次 0x331 |
+| `endReason=timeout` 且车机仍封禁 | 车机在窗口内没读配置，把 `burst`、`stockRx`、`resetReason` 发来 |
+| 车机仍重启 | 记录 `armReason`、`endReason`、`burst`；补发未开窗时可排除补发，查其他注入功能 |
+| 刷完仍是旧版本号 | 选错包或选到 `.merged.bin` |
 
 ## 版本对照
 
@@ -137,7 +142,8 @@ shasum -a 256 -c SHA256SUMS.txt
 | 官方 3.35.8 | ✓（仅授权开关 + 拨杆） | 内置缓存补发 | 官方实现，无 HTTP 一键触发 |
 | `strobe-app`（本仓库） | ✓ 一键 | ✗ | 无 |
 | `eapnr1`（历史） | ✓ 一键 | 部分 | 运行中打开也开窗 → **易重启** |
-| **`eapnr2`（本仓库推荐）** | ✓ 一键 | ✓ | 仅上电补发，窗口一次 |
+| `eapnr2`（已撤下） | ✓ 一键 | 部分 | 8 字节帧、P4 上电即发、常电不补 |
+| **`eapnr3`（本仓库推荐）** | ✓ 一键 | ✓ | 每次车辆唤醒补发，车端接管即停 |
 
 本仓库固件基于 3.35.3，因此**不含** 3.35.6 / 3.35.8 的 Developer Test、网页语言切换、召唤版本、R79 驻车暂停等新功能。
 
@@ -155,7 +161,7 @@ shasum -a 256 -c SHA256SUMS.txt
 # 需要 Arduino CLI + esp32 core（ESP32-P4 支持版本）
 arduino-cli compile \
   --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-zh-eapnr2
+  source/p4can-3353-zh-eapnr3
 
 # REV1.X 用 ChipVariant=prev3
 ```
@@ -170,11 +176,13 @@ arduino-cli compile \
 .
 ├── firmware/          # 8 个 OTA 包 + SHA256SUMS.txt
 ├── docs/
-│   ├── 封禁重启修复-eapnr2.md      # 原理 / 用法 / 判读（详细版）
+│   ├── 封禁重启修复-eapnr3.md      # 复查结论 / 规则 / 字段 / 判读
+│   ├── 封禁重启修复-eapnr2.md      # 上一版说明（历史）
 │   └── 3.35.3-App爆闪固件.md       # 爆闪接口与 App 字段对照
 ├── source/
-│   ├── p4can-3353-zh-eapnr2/      # 中文 · 爆闪 + eapnr2（对应 -zh 包）
-│   └── p4can-3353-en-eapnr2/      # 英文 · 爆闪 + eapnr2（对应英文包）
+│   ├── p4can-3353-zh-eapnr3/      # 中文 · 爆闪 + eapnr3（对应 -zh 包）
+│   └── p4can-3353-en-eapnr3/      # 英文 · 爆闪 + eapnr3（对应英文包）
+├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（26 项）
 ├── NOTICE.md          # 上游与第三方声明
 └── LICENSE            # GPL v3.0
 ```
@@ -182,7 +190,7 @@ arduino-cli compile \
 ## 已知限制
 
 - 基于 3.35.3，没有 3.35.6+ 的新功能；3.35.8 源码未公开，无法在其上补 HTTP 爆闪接口
-- 补发依赖「设备上电时恢复已开启」这一前提；如果车机比 P4 更早读配置，仍可能失败（时序限制，非逻辑问题）
+- 如果车机比 P4 更早读配置（P4 供电晚于车机），任何软件补发都来不及，属于时序限制
 - 未做实车长时间验证：补发窗口、爆闪触发/停止建议在驻车或封闭场地先测
 - 只在驻车 / 封闭场地切换恢复开关，不要在行驶中操作
 
@@ -204,25 +212,23 @@ Firmware builds for **P4-CAN Universal v3.35.3** (ESP32-P4) that stop the head u
 
 ### The problem
 
-The head unit reads the DAS configuration (`0x331`) **once at cold boot**. If no rewritten `0x331` is on the bus at that moment, it latches the factory "banned" state and needs a manual reboot. Early `eapnr1` builds opened a replay window whenever the restore toggle was flipped at runtime — 10 Hz of `0x331` writes for 60 s into an already-awake head unit made it reload its config and reboot.
+The head unit reads the DAS configuration (`0x331`, 6 bytes) **once at its own boot**. If no rewritten `0x331` is on the bus at that moment, it latches the banned state. Earlier replay builds added new reboot causes: `eapnr1` replayed whenever restore was toggled at runtime; `eapnr2` replayed **8-byte** frames, started on any P4 boot even with the vehicle asleep or already awake (software reboot / OTA), never replayed on later vehicle wake-ups when the P4 stays powered, and could interleave with stock frames.
 
-### The fix (`eapnr2`)
+### The fix (`eapnr3`)
 
-1. Replay eligibility is captured **at power-on** (`eapNrBootEligible = chinaRestoreEnabled`).
-2. Toggling restore while running does **not** replay — reboot the P4 once if you enabled it late.
-3. The window opens **once**: closed after 60 s or 600 frames (`eapNrWindowDone`); toggling does not reopen it.
-4. Yields immediately when the car itself sends fresh `0x331` (< 2 s).
-5. New status fields `bootEligible` / `windowDone` are exposed to the app.
+Replay only when the **vehicle has just woken up**, enabled by default:
+
+1. Arm when CHASSIS has been silent for ≥ 10 s and the first frame appears; a P4 power-on counts as silence.
+2. Never arm on P4 software reset, OTA, watchdog, a runtime toggle, or when stock `0x331` is already in the first burst.
+3. Stop on stock `0x331`, 60 s, 600 frames, 1 s of renewed silence, or when disabled.
+4. Fixed 6-byte frames; only CHASSIS `0x331` is cached. NVS writes moved to `loop()`; the legacy 8-byte cache is erased.
 
 ### Quick start
 
-1. Flash the matching package — P4 **v3.x** → `REV3`, **v1.x** → `REV1` (try REV3 if unsure).
-2. Check `GET /api/system/stats` → `fwVersion` is `v3.35.3-strobe1-eapnr2[-zh]`.
-3. App → System → Service Mode → enable TLSSC restore.
-4. **Reboot the P4 once** so `bootEligible` becomes true.
-5. Cycle the vehicle ignition so at least one `0x331` frame appears.
-6. Watch Service Mode: replayable = yes, cache `1B…`, replay/success counters increasing, window running → finished.
-7. From then on, normal power-up works without touching the head unit.
+1. Flash the matching package — P4 **v3.x** → `REV3`, **v1.x** → `REV1`.
+2. Check `fwVersion` is `v3.35.3-strobe1-eapnr3[-zh]`.
+3. Enable TLSSC restore in the app or the web UI (Settings → Service Mode).
+4. Drive normally. After the first stock `0x331` the cache is built; every later wake-up replays automatically. No P4 reboot needed.
 
 ### Version matrix
 
@@ -232,7 +238,8 @@ The head unit reads the DAS configuration (`0x331`) **once at cold boot**. If no
 | Upstream 3.35.8 | ✓ (toggle + stalk only) | built-in | official, no HTTP trigger |
 | `strobe-app` | ✓ | ✗ | none |
 | `eapnr1` | ✓ | partial | opens at runtime → reboots |
-| **`eapnr2`** | ✓ | ✓ | boot-only, single window |
+| `eapnr2` (withdrawn) | ✓ | partial | 8-byte frame, fires on any P4 boot |
+| **`eapnr3`** | ✓ | ✓ | per vehicle wake-up, yields to stock |
 
 ### Flashing notes
 
@@ -245,7 +252,7 @@ The head unit reads the DAS configuration (`0x331`) **once at cold boot**. If no
 ```bash
 arduino-cli compile \
   --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-en-eapnr2
+  source/p4can-3353-en-eapnr3
 ```
 
 Use `ChipVariant=prev3` for REV1.X boards.
