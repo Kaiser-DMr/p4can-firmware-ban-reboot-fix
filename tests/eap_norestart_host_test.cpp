@@ -1,4 +1,4 @@
-// 主机端状态机测试（26 项）：cd tests && c++ -std=c++17 -w -I. eap_norestart_host_test.cpp -o t && ./t
+// 主机端状态机测试（28 项）：cd tests && c++ -std=c++17 -w -I. eap_norestart_host_test.cpp -o t && ./t
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -29,9 +29,11 @@ uint32_t canTxEpochSnapshot(){return 7;} struct {uint32_t epoch=7;} canTxBarrier
 bool p4CanAllRunning(){return true;} uint8_t p4CanBusB(){return P4_CHASSIS;} bool twaiNonSummonAdmissionOpen(){return true;}
 static int g_sent=0; static uint8_t g_lastDlc=0; esp_err_t p4CanSendFrame(const CanFrame*f){g_sent++;g_lastDlc=f->can_dlc;return ESP_OK;}
 static portMUX_TYPE serviceSettingsMux; static bool chinaRestoreEnabled=true;
+static bool g_isYl=false; static bool activeProfileIsYl(){return g_isYl;}
+static bool chinaRestoreActive(){return chinaRestoreEnabled && !activeProfileIsYl();}
 #define pdMS_TO_TICKS(x) (x)
 #define esp_system_h_stub
-#include "../source/p4can-3353-zh-batt2/eap_norestart.h"
+#include "../source/p4can-3353-zh-eapnr4/eap_norestart.h"
 // ---- helpers ----
 static void resetAll(){ // simulate fresh boot statics
   eapNrEnabled=true;memset(eapNrFrame,0,6);eapNrFrameValid=eapNrPersisted=eapNrPersistPending=false;
@@ -102,5 +104,11 @@ int main(){
   puts("J: 关闭补发开关");
   resetAll(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; eapNrLoad(); run(300,true); const char*n; eapNrSetEnabled(false,n); int s4=g_sent; run(2000,true); CHECK(g_sent==s4 && eapNrEndReason==EAP_NR_END_DISABLED,"立即停止");
   eapNrSetEnabled(true,n); run(2000,true); CHECK(g_sent==s4,"重新打开不补开窗");
+
+  // K: Model Y L — 0x331 路由未经实车确认，即使恢复已开、有缓存也不补发
+  puts("K: Model Y L");
+  resetAll(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; chinaRestoreEnabled=true; g_isYl=true; eapNrLoad();
+  run(3000,true); CHECK(g_sent==0 && !eapNrWindowActive,"YL 不开窗、不补发");
+  g_isYl=false;
   printf("\n%s (%d failures)\n", fails?"FAILED":"ALL PASSED", fails); return fails;
 }
