@@ -5,7 +5,7 @@
 > 开启「封禁车辆」或「恢复 TLSSC」之后，车机不再频繁重启，也不用每次人工重启车机。
 > 基于 P4-CAN Universal **v3.35.3** 源码重编，附带前后灯爆闪（App 一键触发），兼容 **P4CAN Companion** App。
 
-[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr3-blue)](../../releases)
+[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr3--batt1-blue)](../../releases)
 [![Base](https://img.shields.io/badge/base-P4--CAN%20Universal%203.35.3-lightgrey)](https://github.com/06066060606060/P4can-universal-unlock)
 [![App](https://img.shields.io/badge/app-P4CAN%20Companion%203.60%2B-green)](https://github.com/Kaiser-DMr/p4can-companion)
 [![License](https://img.shields.io/badge/license-GPLv3-orange)](LICENSE)
@@ -38,6 +38,9 @@
 
 1. **封禁 / TLSSC 恢复重启修复**（`eap_norestart.h`，代号 `eapnr3`）——本仓库的主题
 2. **前大灯爆闪 + 后雾灯爆闪**（`headlight_strobe.h` / `rear_fog_strobe.h`），带 HTTP 接口，App 可一键触发
+3. **电池电量与健康度**（`battery_pure.h` / `battery_runtime.h`，代号 `batt1`），只读，见 [`docs/电池电量与健康度-batt1.md`](docs/电池电量与健康度-batt1.md)
+
+T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度（不含爆闪与补发修复）。
 
 配套 App：**[P4CAN Companion](https://github.com/Kaiser-DMr/p4can-companion)**（3.60 起支持爆闪页面，3.69 起显示补发状态）。
 
@@ -45,14 +48,23 @@
 
 ## 下载
 
-### 推荐：`eapnr3`（爆闪 + 封禁重启修复）
+### 推荐 P4：`eapnr3-batt1`（爆闪 + 封禁重启修复 + 电池电量 / 健康度）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr3-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,573,056 | `7c50ff8c0166` |
-| [`P4CAN-v3.35.3-eapnr3-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,571,312 | `3bea7e1343ed` |
-| [`P4CAN-v3.35.3-eapnr3-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,568,256 | `31c7f49c7aa3` |
-| [`P4CAN-v3.35.3-eapnr3-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,566,512 | `662513d2a77a` |
+| [`P4CAN-v3.35.3-eapnr3-batt1-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-batt1-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,576,032 | `ecb67ffec3ec` |
+| [`P4CAN-v3.35.3-eapnr3-batt1-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-batt1-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,574,288 | `12f7adbac4e0` |
+| [`P4CAN-v3.35.3-eapnr3-batt1-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-batt1-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,571,232 | `809c73005e33` |
+| [`P4CAN-v3.35.3-eapnr3-batt1-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr3-batt1-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,569,488 | `a828fa67c9f9` |
+
+### T2CAN：`3.30.3-batt1`（上游 3.30.3 + 电池电量 / 健康度）
+
+| 文件 | 硬件 | 语言 | 大小 | SHA-256（前 12 位） |
+|---|---|---|---|---|
+| [`T2CAN-v3.30.3-batt1-zh-OTA.bin`](firmware/T2CAN-v3.30.3-batt1-zh-OTA.bin) | LilyGO T-2Can（ESP32-S3） | 中文 | 1,590,304 | `9c0ad9059d3a` |
+| [`T2CAN-v3.30.3-batt1-OTA.bin`](firmware/T2CAN-v3.30.3-batt1-OTA.bin) | LilyGO T-2Can（ESP32-S3） | English | 1,586,032 | `f3b084e19d4d` |
+
+T2 包不含爆闪与 0x331 补发修复（T2 上游没有这些模块）。
 
 完整校验和见 [`firmware/SHA256SUMS.txt`](firmware/SHA256SUMS.txt)：
 
@@ -71,7 +83,7 @@ shasum -a 256 -c SHA256SUMS.txt
 | [`P4CAN-v3.35.3-strobe-app-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-strobe-app-OTA-REV3.X.bin) | P4 v3.x | English | 1,563,680 |
 | [`P4CAN-v3.35.3-strobe-app-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-strobe-app-OTA-REV1.X.bin) | P4 v1.x | English | 1,561,920 |
 
-版本号：`v3.35.3-strobe1-eapnr3` / `-zh`（eapnr3），`v3.35.3-strobe1` / `-zh`（strobe-app）。
+版本号：`v3.35.3-strobe1-eapnr3-batt1` / `-zh`（P4），`v3.30.3-batt1` / `-zh`（T2CAN），`v3.35.3-strobe1` / `-zh`（strobe-app）。
 
 ---
 
@@ -109,7 +121,7 @@ shasum -a 256 -c SHA256SUMS.txt
 ## 使用步骤
 
 1. 刷入与芯片匹配的包（P4 **v3.x** → `REV3`，**v1.x** → `REV1`，不确定先试 REV3）
-2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr3` 或 `-eapnr3-zh`
+2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr3-batt1` 或 `-batt1-zh`
 3. App 或网页（设置 → 服务模式）打开「恢复 TLSSC」
 4. 正常用车。车辆第一次发出 0x331 后 P4 自动建立缓存，之后每次车辆唤醒自动补发
 
@@ -143,7 +155,8 @@ shasum -a 256 -c SHA256SUMS.txt
 | `strobe-app`（本仓库） | ✓ 一键 | ✗ | 无 |
 | `eapnr1`（历史） | ✓ 一键 | 部分 | 运行中打开也开窗 → **易重启** |
 | `eapnr2`（已撤下） | ✓ 一键 | 部分 | 8 字节帧、P4 上电即发、常电不补 |
-| **`eapnr3`（本仓库推荐）** | ✓ 一键 | ✓ | 每次车辆唤醒补发，车端接管即停 |
+| `eapnr3` | ✓ 一键 | ✓ | 每次车辆唤醒补发，车端接管即停 |
+| **`eapnr3-batt1`（本仓库推荐）** | ✓ 一键 | ✓ | 同 eapnr3，另加电池电量 / 健康度 |
 
 本仓库固件基于 3.35.3，因此**不含** 3.35.6 / 3.35.8 的 Developer Test、网页语言切换、召唤版本、R79 驻车暂停等新功能。
 
@@ -161,7 +174,7 @@ shasum -a 256 -c SHA256SUMS.txt
 # 需要 Arduino CLI + esp32 core（ESP32-P4 支持版本）
 arduino-cli compile \
   --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-zh-eapnr3
+  source/p4can-3353-zh-batt1
 
 # REV1.X 用 ChipVariant=prev3
 ```
@@ -174,14 +187,17 @@ arduino-cli compile \
 
 ```
 .
-├── firmware/          # 8 个 OTA 包 + SHA256SUMS.txt
+├── firmware/          # P4 8 个 + T2CAN 2 个 OTA 包 + SHA256SUMS.txt
 ├── docs/
+│   ├── 电池电量与健康度-batt1.md   # 信号、异常处理、接口、验证
+│   ├── t2can-3.30.3-battery.patch  # T2CAN 相对上游的完整差异
 │   ├── 封禁重启修复-eapnr3.md      # 复查结论 / 规则 / 字段 / 判读
 │   ├── 封禁重启修复-eapnr2.md      # 上一版说明（历史）
 │   └── 3.35.3-App爆闪固件.md       # 爆闪接口与 App 字段对照
 ├── source/
-│   ├── p4can-3353-zh-eapnr3/      # 中文 · 爆闪 + eapnr3（对应 -zh 包）
-│   └── p4can-3353-en-eapnr3/      # 英文 · 爆闪 + eapnr3（对应英文包）
+│   ├── p4can-3353-zh-batt1/       # P4 中文 · 爆闪 + eapnr3 + 电池（对应 -zh 包）
+│   ├── p4can-3353-en-batt1/       # P4 英文 · 爆闪 + eapnr3 + 电池（对应英文包）
+│   └── t2can-3303-batt1/          # T2CAN 上游 3.30.3 + 电池
 ├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（26 项）
 ├── NOTICE.md          # 上游与第三方声明
 └── LICENSE            # GPL v3.0
@@ -209,6 +225,8 @@ GPL v3.0，见 [LICENSE](LICENSE)。上游：[06066060606060/P4can-universal-unl
 **P4CAN Firmware — Ban / TLSSC Restore Reboot Fix**
 
 Firmware builds for **P4-CAN Universal v3.35.3** (ESP32-P4) that stop the head unit from rebooting when "Ban vehicle" or "Restore TLSSC" is enabled, plus front headlight and rear fog strobe controllable from the **P4CAN Companion** app.
+
+`batt1` adds read-only battery state of charge and state of health (`GET /api/battery/stats`, plus `slow.battery` in the home snapshot) on both P4 (`v3.35.3-strobe1-eapnr3-batt1`) and T2CAN (`v3.30.3-batt1`). See [`docs/电池电量与健康度-batt1.md`](docs/电池电量与健康度-batt1.md) for signals, failure states and validation.
 
 ### The problem
 
@@ -239,7 +257,8 @@ Replay only when the **vehicle has just woken up**, enabled by default:
 | `strobe-app` | ✓ | ✗ | none |
 | `eapnr1` | ✓ | partial | opens at runtime → reboots |
 | `eapnr2` (withdrawn) | ✓ | partial | 8-byte frame, fires on any P4 boot |
-| **`eapnr3`** | ✓ | ✓ | per vehicle wake-up, yields to stock |
+| `eapnr3` | ✓ | ✓ | per vehicle wake-up, yields to stock |
+| **`eapnr3-batt1`** | ✓ | ✓ | eapnr3 + battery SOC / SOH |
 
 ### Flashing notes
 
@@ -252,7 +271,7 @@ Replay only when the **vehicle has just woken up**, enabled by default:
 ```bash
 arduino-cli compile \
   --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-en-eapnr3
+  source/p4can-3353-en-batt1
 ```
 
 Use `ChipVariant=prev3` for REV1.X boards.

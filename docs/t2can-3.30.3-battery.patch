@@ -1,0 +1,968 @@
+diff --git a/T2CAN-Universal-v3.30.3-LP_YL.ino b/T2CAN-Universal-v3.30.3-LP_YL.ino
+index e185bc6..6ca0699 100644
+--- a/T2CAN-Universal-v3.30.3-LP_YL.ino
++++ b/T2CAN-Universal-v3.30.3-LP_YL.ino
+@@ -43,6 +43,7 @@
+ #include "summon_state_pure.h"
+ #include "auto_blinker_pure.h"
+ #include "preheat_pure.h"
++#include "battery_pure.h"
+ #include "runtime_gate_pure.h"
+ #include "can_task_diagnostics_pure.h"
+ #include "can_research_capture_pure.h"
+@@ -66,7 +67,7 @@
+ #include "text_format_arduino.h"
+ #include "json_writer_arduino.h"
+ 
+-#define FW_VERSION "v3.30.3"
++#define FW_VERSION "v3.30.3-batt1"
+ 
+ #include "continuous_ap_fsm_pure.h"
+ #include "t2can_core_state.h"
+@@ -80,6 +81,7 @@
+ #include "vehicle_logic.h"
+ #include "continuous_ap_runtime.h"
+ #include "preheat_runtime.h"
++#include "battery_runtime.h"
+ #include "web_api.h"
+ #include "can_runtime.h"
+ #include "can_usb_logger_task.h"
+diff --git a/battery_pure.h b/battery_pure.h
+new file mode 100644
+index 0000000..cf35795
+--- /dev/null
++++ b/battery_pure.h
+@@ -0,0 +1,216 @@
++#pragma once
++#include <stdint.h>
++
++// ===========================================================================
++// Battery state of charge and state of health - host-testable pure logic.
++//
++// Two BMS frames on the Vehicle/Body bus carry everything this needs. The map
++// is the community Model 3 DBC (joshwardell/model3dbc, Model3CAN.dbc), VehicleBus,
++// little-endian @1 - bit N is byte[N>>3] bit (N&7):
++//
++// 0x292 ID292BMS_SOC, DLC 8
++//   bits  0..9   SOCmin292                     0.1 %
++//   bits 10..19  SOCUI292                      0.1 %   <- the number the car shows
++//   bits 20..29  SOCmax292                     0.1 %
++//   bits 30..39  SOCave292                     0.1 %
++//   bits 40..49  BattBeginningOfLifeEnergy292  0.1 kWh, SNA 1023
++//   bits 50..57  BMS_battTempPct               0.4 %,   SNA 255
++//
++// 0x352 ID352BMS_energyStatus, DLC 8
++//   bits  0..10  BMS_nominalFullPackEnergy     0.1 kWh, SNA 2047
++//   bits 11..21  BMS_nominalEnergyRemaining    0.1 kWh, SNA 2047
++//   bits 22..32  BMS_expectedEnergyRemaining   0.1 kWh, SNA 2047
++//   bits 33..43  BMS_idealEnergyRemaining      0.1 kWh, SNA 2047
++//   bits 44..54  BMS_energyToChargeComplete    0.1 kWh, SNA 2047
++//   bits 55..62  BMS_energyBuffer              0.1 kWh, SNA 255
++//   bit  63      BMS_fullChargeComplete
++//
++// Health is not a signal of its own. It is the pack's present full capacity
++// over its capacity when new:
++//
++//   healthPct = nominalFullPackEnergy / BattBeginningOfLifeEnergy * 100
++//
++// Every value is carried as an integer in tenths (0.1 % / 0.1 kWh), the same
++// convention preheat uses for its x10 temperatures, so nothing here needs float.
++//
++// Why so much checking: the DBC is not Tesla's own, and later firmware has
++// re-laid some BMS frames (0x352 in particular gained a mux on newer cars). A
++// frame read with the wrong layout still decodes into numbers. The plausibility
++// gates below are what turn "a different layout" into INVALID instead of a
++// confident wrong percentage on the lock screen.
++// ===========================================================================
++
++static constexpr uint16_t BATTERY_SOC_ID = 0x292u;
++static constexpr uint16_t BATTERY_ENERGY_ID = 0x352u;
++static constexpr uint8_t BATTERY_DLC = 8u;
++
++static constexpr uint16_t BATTERY_SOC_MAX_X10 = 1000u;        // 100.0 %
++static constexpr uint16_t BATTERY_BOL_SNA = 1023u;
++static constexpr uint16_t BATTERY_ENERGY_SNA = 2047u;
++static constexpr uint8_t  BATTERY_BUFFER_SNA = 255u;
++
++// Packs Tesla has shipped are roughly 50..100 kWh new. The window is wide on
++// purpose: it only has to reject a misread layout, not police a pack size.
++static constexpr uint16_t BATTERY_PACK_MIN_KWH_X10 = 300u;    //  30.0 kWh
++static constexpr uint16_t BATTERY_PACK_MAX_KWH_X10 = 1100u;   // 110.0 kWh
++
++// SOCmin/SOCave/SOCmax are brick statistics: min <= ave <= max must hold. The
++// slack absorbs rounding between three separately quantised signals.
++static constexpr uint16_t BATTERY_SOC_ORDER_SLACK_X10 = 10u;  // 1.0 %
++
++// A pack can read slightly above its nameplate when new; far outside that the
++// two frames are not describing the same pack (or one is misread).
++static constexpr uint16_t BATTERY_HEALTH_MIN_X10 = 500u;      //  50.0 %
++static constexpr uint16_t BATTERY_HEALTH_MAX_X10 = 1150u;     // 115.0 %
++static constexpr uint16_t BATTERY_HEALTH_CAP_X10 = 1000u;     // shown as <= 100.0 %
++
++// 0x292 / 0x352 both run around 1 Hz on the captures we have; ten seconds
++// without a fresh valid frame is reported as STALE rather than as the old value.
++static constexpr uint32_t BATTERY_FRESH_MS = 10000u;
++
++enum BatteryStatusPure : uint8_t {
++  BATTERY_STATUS_NO_DATA = 0,       // never seen a frame
++  BATTERY_STATUS_OK = 1,
++  BATTERY_STATUS_STALE = 2,         // had data, nothing fresh for BATTERY_FRESH_MS
++  BATTERY_STATUS_SNA = 3,           // the car marked the signal "not available"
++  BATTERY_STATUS_OUT_OF_RANGE = 4,  // decoded, but outside physical limits
++  BATTERY_STATUS_INCONSISTENT = 5,  // fields of one frame contradict each other
++  BATTERY_STATUS_BAD_DLC = 6,       // wrong length: a different frame on this ID
++  BATTERY_STATUS_NO_BASELINE = 7,   // health: no valid beginning-of-life energy yet
++};
++
++static inline const char *batteryStatusNamePure(uint8_t s) {
++  switch (s) {
++    case BATTERY_STATUS_NO_DATA: return "NO_DATA";
++    case BATTERY_STATUS_OK: return "OK";
++    case BATTERY_STATUS_STALE: return "STALE";
++    case BATTERY_STATUS_SNA: return "SNA";
++    case BATTERY_STATUS_OUT_OF_RANGE: return "OUT_OF_RANGE";
++    case BATTERY_STATUS_INCONSISTENT: return "INCONSISTENT";
++    case BATTERY_STATUS_BAD_DLC: return "BAD_DLC";
++    case BATTERY_STATUS_NO_BASELINE: return "NO_BASELINE";
++    default: return "UNKNOWN";
++  }
++}
++
++static inline uint32_t batteryGetBitsPure(const uint8_t *d, uint8_t start, uint8_t len) {
++  uint32_t v = 0;
++  for (uint8_t i = 0; i < len; i++) {
++    const uint8_t bit = (uint8_t)(start + i);
++    v |= (uint32_t)((d[bit >> 3] >> (bit & 7u)) & 1u) << i;
++  }
++  return v;
++}
++
++// --- 0x292 ---------------------------------------------------------------
++struct BatterySocFramePure {
++  uint16_t uiX10;
++  uint16_t minX10;
++  uint16_t maxX10;
++  uint16_t aveX10;
++  uint16_t bolKwhX10;   // 0 when the car sends SNA
++  bool bolValid;
++};
++
++// Returns BATTERY_STATUS_OK when the SOC fields are usable. The beginning-of-life
++// energy is optional - several cars send SNA there - so a missing or implausible
++// BOL clears bolValid without rejecting the SOC.
++static inline uint8_t batteryDecodeSocPure(const uint8_t *d, uint8_t dlc,
++                                           BatterySocFramePure &out) {
++  out = {};
++  if (!d || dlc != BATTERY_DLC) return BATTERY_STATUS_BAD_DLC;
++  out.minX10 = (uint16_t)batteryGetBitsPure(d, 0, 10);
++  out.uiX10 = (uint16_t)batteryGetBitsPure(d, 10, 10);
++  out.maxX10 = (uint16_t)batteryGetBitsPure(d, 20, 10);
++  out.aveX10 = (uint16_t)batteryGetBitsPure(d, 30, 10);
++  const uint16_t bol = (uint16_t)batteryGetBitsPure(d, 40, 10);
++
++  // The SOC fields carry no SNA code; an all-ones value is the 10-bit ceiling
++  // and is out of range anyway.
++  if (out.uiX10 > BATTERY_SOC_MAX_X10 || out.minX10 > BATTERY_SOC_MAX_X10 ||
++      out.maxX10 > BATTERY_SOC_MAX_X10 || out.aveX10 > BATTERY_SOC_MAX_X10)
++    return BATTERY_STATUS_OUT_OF_RANGE;
++  if (out.minX10 > out.aveX10 + BATTERY_SOC_ORDER_SLACK_X10 ||
++      out.aveX10 > out.maxX10 + BATTERY_SOC_ORDER_SLACK_X10)
++    return BATTERY_STATUS_INCONSISTENT;
++
++  if (bol != BATTERY_BOL_SNA && bol >= BATTERY_PACK_MIN_KWH_X10 &&
++      bol <= BATTERY_PACK_MAX_KWH_X10) {
++    out.bolKwhX10 = bol;
++    out.bolValid = true;
++  }
++  return BATTERY_STATUS_OK;
++}
++
++// --- 0x352 ---------------------------------------------------------------
++struct BatteryEnergyFramePure {
++  uint16_t fullPackKwhX10;
++  uint16_t nominalRemainingKwhX10;
++  uint16_t bufferKwhX10;     // 0 when SNA
++  bool bufferValid;
++  bool fullChargeComplete;
++};
++
++static inline uint8_t batteryDecodeEnergyPure(const uint8_t *d, uint8_t dlc,
++                                              BatteryEnergyFramePure &out) {
++  out = {};
++  if (!d || dlc != BATTERY_DLC) return BATTERY_STATUS_BAD_DLC;
++  const uint16_t full = (uint16_t)batteryGetBitsPure(d, 0, 11);
++  const uint16_t remaining = (uint16_t)batteryGetBitsPure(d, 11, 11);
++  const uint8_t buffer = (uint8_t)batteryGetBitsPure(d, 55, 8);
++  if (full == BATTERY_ENERGY_SNA || remaining == BATTERY_ENERGY_SNA)
++    return BATTERY_STATUS_SNA;
++  if (full < BATTERY_PACK_MIN_KWH_X10 || full > BATTERY_PACK_MAX_KWH_X10)
++    return BATTERY_STATUS_OUT_OF_RANGE;
++  // Remaining energy cannot exceed what the pack holds when full.
++  if (remaining > full) return BATTERY_STATUS_INCONSISTENT;
++  out.fullPackKwhX10 = full;
++  out.nominalRemainingKwhX10 = remaining;
++  if (buffer != BATTERY_BUFFER_SNA && buffer < full) {
++    out.bufferKwhX10 = buffer;
++    out.bufferValid = true;
++  }
++  out.fullChargeComplete = ((d[7] >> 7) & 1u) != 0u;
++  return BATTERY_STATUS_OK;
++}
++
++// SOC from energy, the fallback when 0x292 is missing: the usable share of the
++// pack above the reserve buffer - the same definition the car's UI percentage
++// follows. Result in 0.1 %, clamped to 0..100.0.
++static inline bool batterySocFromEnergyPure(const BatteryEnergyFramePure &e,
++                                            uint16_t &socX10) {
++  if (e.fullPackKwhX10 == 0u) return false;
++  const uint16_t buffer = e.bufferValid ? e.bufferKwhX10 : 0u;
++  if (buffer >= e.fullPackKwhX10) return false;
++  const int32_t usable = (int32_t)e.fullPackKwhX10 - buffer;
++  int32_t above = (int32_t)e.nominalRemainingKwhX10 - buffer;
++  if (above < 0) above = 0;
++  int32_t soc = (above * 1000 + usable / 2) / usable;
++  if (soc > (int32_t)BATTERY_SOC_MAX_X10) soc = BATTERY_SOC_MAX_X10;
++  socX10 = (uint16_t)soc;
++  return true;
++}
++
++// Health in 0.1 %. rawX10 is the unclamped ratio (a new pack may read 101 %);
++// shownX10 is capped at 100.0 % for display. Returns a BatteryStatusPure.
++static inline uint8_t batteryHealthPure(uint16_t fullPackKwhX10, uint16_t bolKwhX10,
++                                        bool bolValid, uint16_t &rawX10,
++                                        uint16_t &shownX10) {
++  rawX10 = 0;
++  shownX10 = 0;
++  if (!bolValid || bolKwhX10 == 0u) return BATTERY_STATUS_NO_BASELINE;
++  if (fullPackKwhX10 == 0u) return BATTERY_STATUS_NO_DATA;
++  const uint32_t ratio = ((uint32_t)fullPackKwhX10 * 1000u + bolKwhX10 / 2u) / bolKwhX10;
++  if (ratio < BATTERY_HEALTH_MIN_X10 || ratio > BATTERY_HEALTH_MAX_X10)
++    return BATTERY_STATUS_INCONSISTENT;
++  rawX10 = (uint16_t)ratio;
++  shownX10 = rawX10 > BATTERY_HEALTH_CAP_X10 ? BATTERY_HEALTH_CAP_X10 : rawX10;
++  return BATTERY_STATUS_OK;
++}
++
++static inline bool batteryFreshPure(bool seen, uint32_t lastMs, uint32_t now) {
++  return seen && (uint32_t)(now - lastMs) <= BATTERY_FRESH_MS;
++}
++
++// Bus selection lives in battery_runtime.h: on T2CAN the Vehicle/Body bus is
++// resolved from the active profile (CAN A or CAN B), like preheat.
+diff --git a/battery_runtime.h b/battery_runtime.h
+new file mode 100644
+index 0000000..e1a2fd4
+--- /dev/null
++++ b/battery_runtime.h
+@@ -0,0 +1,226 @@
++#pragma once
++#include "battery_pure.h"
++
++// ===========================================================================
++// Battery SOC / SOH runtime.
++//
++// Read-only: nothing here transmits. The CAN tasks hand every physical frame to
++// batteryRuntimeIngestPhysical() next to preheat's ingest; the web task reads a
++// consistent copy through batteryRuntimeSnapshot(). Both sides go through
++// batteryMux, the same pattern preheat uses, and nothing slow runs inside it.
++//
++// Failure handling, by design:
++//   - a bad frame never overwrites the last good value; it bumps a counter and
++//     records why (lastBadReason) so a field report shows the cause;
++//   - a good value older than BATTERY_FRESH_MS is reported STALE, not as current;
++//   - SOC falls back from 0x292 (the car's own UI percentage) to 0x352 energy
++//     when 0x292 is missing or invalid, and says which one it used;
++//   - the beginning-of-life energy is kept once seen, because it does not change
++//     over a drive and several cars only send it now and then.
++// ===========================================================================
++
++static portMUX_TYPE batteryMux = portMUX_INITIALIZER_UNLOCKED;
++
++static bool batterySocSeen = false;          // a valid 0x292 has arrived
++static uint32_t batterySocMs = 0;
++static BatterySocFramePure batterySoc = {};
++static uint8_t batterySocLastStatus = BATTERY_STATUS_NO_DATA;
++
++static bool batteryEnergySeen = false;       // a valid 0x352 has arrived
++static uint32_t batteryEnergyMs = 0;
++static BatteryEnergyFramePure batteryEnergy = {};
++static uint8_t batteryEnergyLastStatus = BATTERY_STATUS_NO_DATA;
++
++static bool batteryBolValid = false;         // sticky for the power cycle
++static uint16_t batteryBolKwhX10 = 0;
++
++static uint32_t batteryRx292 = 0, batteryRx352 = 0;
++static uint32_t batteryBad292 = 0, batteryBad352 = 0;
++static uint8_t batteryLastBadReason = BATTERY_STATUS_NO_DATA;
++static uint16_t batteryLastBadId = 0;
++
++enum BatterySocSourcePure : uint8_t {
++  BATTERY_SOC_SOURCE_NONE = 0,
++  BATTERY_SOC_SOURCE_UI = 1,       // 0x292 SOCUI292
++  BATTERY_SOC_SOURCE_ENERGY = 2,   // 0x352 remaining / full above the buffer
++};
++
++static inline const char *batterySocSourceName(uint8_t s) {
++  switch (s) {
++    case BATTERY_SOC_SOURCE_UI: return "ui";
++    case BATTERY_SOC_SOURCE_ENERGY: return "energy";
++    default: return "none";
++  }
++}
++
++struct BatteryRuntimeSnapshot {
++  // State of charge
++  bool socValid;
++  uint16_t socX10;
++  uint8_t socSource;
++  uint8_t socStatus;
++  uint32_t socAgeMs;
++  bool socDetailValid;          // min / max / ave from 0x292
++  uint16_t socMinX10, socMaxX10, socAveX10;
++  // Energy
++  bool energyValid;
++  uint16_t fullPackKwhX10;
++  uint16_t nominalRemainingKwhX10;
++  uint16_t bufferKwhX10;
++  bool bufferValid;
++  bool fullChargeComplete;
++  uint8_t energyStatus;
++  uint32_t energyAgeMs;
++  // State of health
++  bool healthValid;
++  uint16_t healthX10;           // capped at 100.0 %
++  uint16_t healthRawX10;        // unclamped ratio
++  uint8_t healthStatus;
++  bool bolValid;
++  uint16_t bolKwhX10;
++  // Diagnostics
++  uint32_t rx292, rx352, bad292, bad352;
++  uint8_t lastBadReason;
++  uint16_t lastBadId;
++};
++
++static inline void batteryRecordBad(uint16_t id, uint8_t status) {
++  if (id == BATTERY_SOC_ID) batteryBad292++;
++  else batteryBad352++;
++  batteryLastBadReason = status;
++  batteryLastBadId = id;
++}
++
++static inline void batteryRuntimeObserve(uint16_t id, uint8_t dlc, const uint8_t *data,
++                                         uint32_t now) {
++  if (id == BATTERY_SOC_ID) {
++    BatterySocFramePure f;
++    const uint8_t st = batteryDecodeSocPure(data, dlc, f);
++    portENTER_CRITICAL(&batteryMux);
++    batteryRx292++;
++    batterySocLastStatus = st;
++    if (st == BATTERY_STATUS_OK) {
++      batterySoc = f;
++      batterySocSeen = true;
++      batterySocMs = now;
++      if (f.bolValid) {
++        batteryBolValid = true;
++        batteryBolKwhX10 = f.bolKwhX10;
++      }
++    } else {
++      batteryRecordBad(id, st);
++    }
++    portEXIT_CRITICAL(&batteryMux);
++    return;
++  }
++  if (id == BATTERY_ENERGY_ID) {
++    BatteryEnergyFramePure f;
++    const uint8_t st = batteryDecodeEnergyPure(data, dlc, f);
++    portENTER_CRITICAL(&batteryMux);
++    batteryRx352++;
++    batteryEnergyLastStatus = st;
++    if (st == BATTERY_STATUS_OK) {
++      batteryEnergy = f;
++      batteryEnergySeen = true;
++      batteryEnergyMs = now;
++    } else {
++      batteryRecordBad(id, st);
++    }
++    portEXIT_CRITICAL(&batteryMux);
++  }
++}
++
++// T2CAN: the Vehicle/Body bus is CAN A (MCP2515) on STANDARD_BODY_CHASSIS and
++// CAN B (TWAI) on YL_PARTY_VH, and absent on PARTY_CHASSIS. The channel comes
++// from the profile, exactly as preheat's ingest resolves it - never hardcoded.
++static inline bool batteryIdOfInterest(uint16_t id) {
++  return id == BATTERY_SOC_ID || id == BATTERY_ENERGY_ID;
++}
++
++static inline void batteryRuntimeIngestCanA(const struct can_frame &f) {
++  if ((f.can_id & 0xC0000000UL) != 0 || f.can_dlc > 8) return;
++  const uint16_t id = (uint16_t)(f.can_id & 0x7FFu);
++  if (!batteryIdOfInterest(id) || !activeProfileVehicleBusOnCanA()) return;
++  batteryRuntimeObserve(id, f.can_dlc, f.data, (uint32_t)millis());
++}
++
++static inline void batteryRuntimeIngestCanB(const twai_message_t &f) {
++  if (f.extd || f.rtr || f.data_length_code > 8 || f.identifier > 0x7FFu) return;
++  const uint16_t id = (uint16_t)f.identifier;
++  if (!batteryIdOfInterest(id) || !activeProfileVehicleBusOnCanB()) return;
++  batteryRuntimeObserve(id, (uint8_t)f.data_length_code, f.data, (uint32_t)millis());
++}
++
++// Status of a signal that has been seen at least once: OK when fresh, STALE when
++// old. When the latest frame was bad the bad reason wins over STALE, because it
++// explains why there is nothing fresh.
++static inline uint8_t batteryAgeStatus(bool seen, bool fresh, uint8_t last) {
++  if (!seen) return last == BATTERY_STATUS_NO_DATA ? BATTERY_STATUS_NO_DATA : last;
++  if (fresh) return BATTERY_STATUS_OK;
++  return last == BATTERY_STATUS_OK ? BATTERY_STATUS_STALE : last;
++}
++
++static inline void batteryRuntimeSnapshot(uint32_t now, BatteryRuntimeSnapshot &out) {
++  out = {};
++  portENTER_CRITICAL(&batteryMux);
++  const bool socSeen = batterySocSeen, energySeen = batteryEnergySeen;
++  const uint32_t socMs = batterySocMs, energyMs = batteryEnergyMs;
++  const BatterySocFramePure soc = batterySoc;
++  const BatteryEnergyFramePure energy = batteryEnergy;
++  const uint8_t socLast = batterySocLastStatus, energyLast = batteryEnergyLastStatus;
++  out.bolValid = batteryBolValid;
++  out.bolKwhX10 = batteryBolKwhX10;
++  out.rx292 = batteryRx292;
++  out.rx352 = batteryRx352;
++  out.bad292 = batteryBad292;
++  out.bad352 = batteryBad352;
++  out.lastBadReason = batteryLastBadReason;
++  out.lastBadId = batteryLastBadId;
++  portEXIT_CRITICAL(&batteryMux);
++
++  const bool socFresh = batteryFreshPure(socSeen, socMs, now);
++  const bool energyFresh = batteryFreshPure(energySeen, energyMs, now);
++
++  // Energy
++  out.energyStatus = batteryAgeStatus(energySeen, energyFresh, energyLast);
++  out.energyAgeMs = energySeen ? (uint32_t)(now - energyMs) : 0u;
++  if (energyFresh) {
++    out.energyValid = true;
++    out.fullPackKwhX10 = energy.fullPackKwhX10;
++    out.nominalRemainingKwhX10 = energy.nominalRemainingKwhX10;
++    out.bufferKwhX10 = energy.bufferKwhX10;
++    out.bufferValid = energy.bufferValid;
++    out.fullChargeComplete = energy.fullChargeComplete;
++  }
++
++  // State of charge: the car's own UI value first, energy as the fallback.
++  const uint8_t uiStatus = batteryAgeStatus(socSeen, socFresh, socLast);
++  if (socFresh) {
++    out.socValid = true;
++    out.socX10 = soc.uiX10;
++    out.socSource = BATTERY_SOC_SOURCE_UI;
++    out.socStatus = BATTERY_STATUS_OK;
++    out.socAgeMs = (uint32_t)(now - socMs);
++    out.socDetailValid = true;
++    out.socMinX10 = soc.minX10;
++    out.socMaxX10 = soc.maxX10;
++    out.socAveX10 = soc.aveX10;
++  } else if (energyFresh && batterySocFromEnergyPure(energy, out.socX10)) {
++    out.socValid = true;
++    out.socSource = BATTERY_SOC_SOURCE_ENERGY;
++    out.socStatus = BATTERY_STATUS_OK;
++    out.socAgeMs = (uint32_t)(now - energyMs);
++  } else {
++    out.socStatus = uiStatus != BATTERY_STATUS_NO_DATA ? uiStatus : out.energyStatus;
++    out.socAgeMs = socSeen ? (uint32_t)(now - socMs) : 0u;
++  }
++
++  // State of health needs a current full-pack energy and a baseline.
++  if (!energyFresh) {
++    out.healthStatus = out.energyStatus;
++  } else {
++    out.healthStatus = batteryHealthPure(energy.fullPackKwhX10, out.bolKwhX10, out.bolValid,
++                                         out.healthRawX10, out.healthX10);
++    out.healthValid = out.healthStatus == BATTERY_STATUS_OK;
++  }
++}
+diff --git a/can_runtime.h b/can_runtime.h
+index f1db461..5a37bf3 100644
+--- a/can_runtime.h
++++ b/can_runtime.h
+@@ -434,6 +434,7 @@ static void canTaskMcp(void* arg) {
+       mcpRxCount++;
+       canRxObserve(CAN_RX_BUS_PARTY, frameNow);
+       if ((rxf.can_id & 0xC0000000UL) == 0) preheatRuntimeIngestCanA(rxf);
++      batteryRuntimeIngestCanA(rxf);
+       if (canUsbPassive()) continue;
+       // All downstream Model YL decoders and TX decisions expect standard
+       // 11-bit DATA frames. Aggregate telemetry still counts rejected frames.
+@@ -657,6 +658,7 @@ static void canTaskTwai(void* arg) {
+       lastCanBFrameMs = frameNow;
+       canRxObserve(CAN_RX_BUS_VH, frameNow);
+       if (!f.extd && !f.rtr) preheatRuntimeIngestCanB(f);
++      batteryRuntimeIngestCanB(f);
+       // Only standard 11-bit DATA frames may reach Tesla decoders or TX paths.
+       if (!canUsbPassive() && !f.extd && !f.rtr) {
+         canTxMarkFresh(CAN_TX_FRESH_VH);
+diff --git a/tests/test_battery_pure.cpp b/tests/test_battery_pure.cpp
+new file mode 100644
+index 0000000..6ba03e8
+--- /dev/null
++++ b/tests/test_battery_pure.cpp
+@@ -0,0 +1,181 @@
++// Host test for battery_pure.h:
++//   c++ -std=c++17 -Wall -Wextra -o /tmp/t tests/test_battery_pure.cpp && /tmp/t
++#include <cassert>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++
++#include "../battery_pure.h"
++
++// Pack little-endian @1 fields exactly the way the decoder reads them.
++static void putBits(uint8_t *d, uint8_t start, uint8_t len, uint32_t v) {
++  for (uint8_t i = 0; i < len; i++) {
++    const uint8_t bit = (uint8_t)(start + i);
++    if ((v >> i) & 1u) d[bit >> 3] |= (uint8_t)(1u << (bit & 7u));
++    else d[bit >> 3] &= (uint8_t)~(1u << (bit & 7u));
++  }
++}
++
++static void make292(uint8_t *d, uint16_t mn, uint16_t ui, uint16_t mx, uint16_t ave,
++                    uint16_t bol, uint8_t tempPct = 0) {
++  memset(d, 0, 8);
++  putBits(d, 0, 10, mn);
++  putBits(d, 10, 10, ui);
++  putBits(d, 20, 10, mx);
++  putBits(d, 30, 10, ave);
++  putBits(d, 40, 10, bol);
++  putBits(d, 50, 8, tempPct);
++}
++
++static void make352(uint8_t *d, uint16_t full, uint16_t remaining, uint8_t buffer,
++                    bool complete = false) {
++  memset(d, 0, 8);
++  putBits(d, 0, 11, full);
++  putBits(d, 11, 11, remaining);
++  putBits(d, 22, 11, remaining);   // expected
++  putBits(d, 33, 11, remaining);   // ideal
++  putBits(d, 44, 11, 0);
++  putBits(d, 55, 8, buffer);
++  putBits(d, 63, 1, complete ? 1u : 0u);
++}
++
++int main() {
++  uint8_t d[8];
++
++  // ---- 0x292 ---------------------------------------------------------------
++  {
++    BatterySocFramePure f;
++    // 68.4 % UI, bricks 67.9..68.8, ave 68.3, BOL 78.8 kWh (a Model Y LR pack).
++    make292(d, 679, 684, 688, 683, 788, 120);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK);
++    assert(f.uiX10 == 684 && f.minX10 == 679 && f.maxX10 == 688 && f.aveX10 == 683);
++    assert(f.bolValid && f.bolKwhX10 == 788);
++
++    // BOL SNA: SOC still usable, baseline missing.
++    make292(d, 500, 505, 510, 505, BATTERY_BOL_SNA);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK);
++    assert(!f.bolValid && f.bolKwhX10 == 0);
++
++    // BOL implausible (10.0 kWh): treated as missing, not as a real pack.
++    make292(d, 500, 505, 510, 505, 100);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK && !f.bolValid);
++
++    // Bounds: 0 % and 100 % exactly are valid.
++    make292(d, 0, 0, 0, 0, 788);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK && f.uiX10 == 0);
++    make292(d, 1000, 1000, 1000, 1000, 788);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK && f.uiX10 == 1000);
++
++    // 100.1 % and the 10-bit ceiling are out of range.
++    make292(d, 900, 1001, 1001, 1000, 788);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OUT_OF_RANGE);
++    memset(d, 0xFF, 8);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OUT_OF_RANGE);
++
++    // min > max: a different layout on this ID.
++    make292(d, 800, 600, 400, 600, 788);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_INCONSISTENT);
++    // Within the 1.0 % rounding slack is still fine.
++    make292(d, 685, 684, 680, 680, 788);
++    assert(batteryDecodeSocPure(d, 8, f) == BATTERY_STATUS_OK);
++
++    // Wrong length / null.
++    make292(d, 679, 684, 688, 683, 788);
++    assert(batteryDecodeSocPure(d, 6, f) == BATTERY_STATUS_BAD_DLC);
++    assert(batteryDecodeSocPure(nullptr, 8, f) == BATTERY_STATUS_BAD_DLC);
++    // A failed decode leaves no stale fields behind.
++    assert(f.uiX10 == 0 && !f.bolValid);
++  }
++
++  // ---- 0x352 ---------------------------------------------------------------
++  {
++    BatteryEnergyFramePure e;
++    // 75.0 kWh full, 51.3 kWh remaining, 3.8 kWh buffer.
++    make352(d, 750, 513, 38, false);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_OK);
++    assert(e.fullPackKwhX10 == 750 && e.nominalRemainingKwhX10 == 513);
++    assert(e.bufferValid && e.bufferKwhX10 == 38 && !e.fullChargeComplete);
++
++    make352(d, 750, 750, 38, true);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_OK && e.fullChargeComplete);
++
++    // SNA in either energy.
++    make352(d, BATTERY_ENERGY_SNA, 513, 38);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_SNA);
++    make352(d, 750, BATTERY_ENERGY_SNA, 38);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_SNA);
++
++    // Buffer SNA: energy usable, buffer not.
++    make352(d, 750, 513, BATTERY_BUFFER_SNA);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_OK && !e.bufferValid);
++
++    // Implausible pack size, either way.
++    make352(d, 120, 60, 10);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_OUT_OF_RANGE);
++    make352(d, 1500, 600, 10);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_OUT_OF_RANGE);
++
++    // Remaining above full.
++    make352(d, 750, 760, 38);
++    assert(batteryDecodeEnergyPure(d, 8, e) == BATTERY_STATUS_INCONSISTENT);
++
++    assert(batteryDecodeEnergyPure(d, 7, e) == BATTERY_STATUS_BAD_DLC);
++  }
++
++  // ---- SOC from energy (fallback) -----------------------------------------
++  {
++    BatteryEnergyFramePure e = {};
++    uint16_t soc = 0;
++    e.fullPackKwhX10 = 750; e.nominalRemainingKwhX10 = 513; e.bufferKwhX10 = 38; e.bufferValid = true;
++    // (51.3 - 3.8) / (75.0 - 3.8) = 66.7 %
++    assert(batterySocFromEnergyPure(e, soc) && soc == 667);
++    // Without a buffer it is the plain ratio: 68.4 %.
++    e.bufferValid = false;
++    assert(batterySocFromEnergyPure(e, soc) && soc == 684);
++    // Below the buffer clamps to 0, not negative.
++    e.bufferValid = true; e.nominalRemainingKwhX10 = 20;
++    assert(batterySocFromEnergyPure(e, soc) && soc == 0);
++    // Full clamps to 100.0.
++    e.nominalRemainingKwhX10 = 750;
++    assert(batterySocFromEnergyPure(e, soc) && soc == 1000);
++    // Degenerate inputs.
++    e.fullPackKwhX10 = 0;
++    assert(!batterySocFromEnergyPure(e, soc));
++    e.fullPackKwhX10 = 30; e.bufferKwhX10 = 30;
++    assert(!batterySocFromEnergyPure(e, soc));
++  }
++
++  // ---- Health -------------------------------------------------------------
++  {
++    uint16_t raw = 0, shown = 0;
++    // 72.9 / 78.8 = 92.5 %
++    assert(batteryHealthPure(729, 788, true, raw, shown) == BATTERY_STATUS_OK);
++    assert(raw == 925 && shown == 925);
++    // New pack reads above nameplate: raw kept, shown capped at 100.0.
++    assert(batteryHealthPure(800, 788, true, raw, shown) == BATTERY_STATUS_OK);
++    assert(raw == 1015 && shown == 1000);
++    // No baseline.
++    assert(batteryHealthPure(729, 0, false, raw, shown) == BATTERY_STATUS_NO_BASELINE);
++    assert(raw == 0 && shown == 0);
++    // Two frames describing different packs.
++    assert(batteryHealthPure(300, 788, true, raw, shown) == BATTERY_STATUS_INCONSISTENT);
++    assert(batteryHealthPure(1000, 788, true, raw, shown) == BATTERY_STATUS_INCONSISTENT);
++    assert(batteryHealthPure(0, 788, true, raw, shown) == BATTERY_STATUS_NO_DATA);
++  }
++
++  // ---- Freshness, bus filter, names ---------------------------------------
++  {
++    assert(!batteryFreshPure(false, 0, 100));
++    assert(batteryFreshPure(true, 1000, 1000 + BATTERY_FRESH_MS));
++    assert(!batteryFreshPure(true, 1000, 1001 + BATTERY_FRESH_MS));
++    // millis() wrap.
++    assert(batteryFreshPure(true, 0xFFFFFF00u, 0x00000100u));
++
++
++    for (uint8_t s = 0; s <= BATTERY_STATUS_NO_BASELINE; s++)
++      assert(strcmp(batteryStatusNamePure(s), "UNKNOWN") != 0);
++  }
++
++  printf("battery_pure: all assertions passed\n");
++  return 0;
++}
+diff --git a/tests/test_battery_runtime.cpp b/tests/test_battery_runtime.cpp
+new file mode 100644
+index 0000000..7d67954
+--- /dev/null
++++ b/tests/test_battery_runtime.cpp
+@@ -0,0 +1,176 @@
++// Host test for battery_runtime.h (ingest -> snapshot), with millis() and the
++// critical section stubbed:
++//   c++ -std=c++17 -Wall -Wextra -o /tmp/t tests/test_battery_runtime.cpp && /tmp/t
++#include <cassert>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++
++using portMUX_TYPE = int;
++#define portMUX_INITIALIZER_UNLOCKED 0
++#define portENTER_CRITICAL(m) ((void)(m))
++#define portEXIT_CRITICAL(m) ((void)(m))
++static uint32_t fakeNow = 1000;
++static uint32_t millis() { return fakeNow; }
++// T2CAN routing: Vehicle bus on CAN A (MCP2515) or CAN B (TWAI) by profile.
++struct can_frame { uint32_t can_id; uint8_t can_dlc; uint8_t data[8]; };
++struct twai_message_t { bool extd, rtr; uint32_t identifier; uint8_t data_length_code; uint8_t data[8]; };
++static bool vehicleOnA = true, vehicleOnB = false;
++static bool activeProfileVehicleBusOnCanA() { return vehicleOnA; }
++static bool activeProfileVehicleBusOnCanB() { return vehicleOnB; }
++
++#include "../battery_runtime.h"
++
++// bus 0 = CAN A, 1 = CAN B in these helpers.
++static void batteryRuntimeIngestPhysical(uint8_t bus, uint32_t id, uint8_t dlc, const uint8_t *data) {
++  if (!data) return;
++  if (bus == 0) {
++    can_frame f = {}; f.can_id = id; f.can_dlc = dlc; memcpy(f.data, data, dlc > 8 ? 8 : dlc);
++    batteryRuntimeIngestCanA(f);
++  } else if (bus == 1) {
++    twai_message_t f = {}; f.identifier = id; f.extd = id > 0x7FFu; f.data_length_code = dlc;
++    memcpy(f.data, data, dlc > 8 ? 8 : dlc);
++    batteryRuntimeIngestCanB(f);
++  }
++}
++
++static void putBits(uint8_t *d, uint8_t start, uint8_t len, uint32_t v) {
++  for (uint8_t i = 0; i < len; i++) {
++    const uint8_t bit = (uint8_t)(start + i);
++    if ((v >> i) & 1u) d[bit >> 3] |= (uint8_t)(1u << (bit & 7u));
++    else d[bit >> 3] &= (uint8_t)~(1u << (bit & 7u));
++  }
++}
++static void send292(uint16_t ui, uint16_t bol, uint8_t bus = 0) {
++  uint8_t d[8] = {};
++  putBits(d, 0, 10, ui - 5); putBits(d, 10, 10, ui); putBits(d, 20, 10, ui + 5);
++  putBits(d, 30, 10, ui); putBits(d, 40, 10, bol);
++  batteryRuntimeIngestPhysical(bus, 0x292, 8, d);
++}
++static void send352(uint16_t full, uint16_t remaining, uint8_t buffer, uint8_t bus = 0) {
++  uint8_t d[8] = {};
++  putBits(d, 0, 11, full); putBits(d, 11, 11, remaining); putBits(d, 55, 8, buffer);
++  batteryRuntimeIngestPhysical(bus, 0x352, 8, d);
++}
++static void reset() {
++  batterySocSeen = batteryEnergySeen = batteryBolValid = false;
++  batterySocMs = batteryEnergyMs = 0;
++  batterySoc = {}; batteryEnergy = {}; batteryBolKwhX10 = 0;
++  batterySocLastStatus = batteryEnergyLastStatus = BATTERY_STATUS_NO_DATA;
++  batteryRx292 = batteryRx352 = batteryBad292 = batteryBad352 = 0;
++  batteryLastBadReason = BATTERY_STATUS_NO_DATA; batteryLastBadId = 0;
++  fakeNow = 1000;
++}
++
++int main() {
++  BatteryRuntimeSnapshot s;
++
++  // Nothing received yet.
++  reset();
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(!s.socValid && s.socStatus == BATTERY_STATUS_NO_DATA);
++  assert(!s.healthValid && s.healthStatus == BATTERY_STATUS_NO_DATA);
++
++  // Both frames: SOC from the UI field, health from 0x352 / BOL.
++  reset();
++  send292(684, 788);
++  send352(729, 513, 38);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.socValid && s.socX10 == 684 && s.socSource == BATTERY_SOC_SOURCE_UI);
++  assert(s.healthValid && s.healthX10 == 925 && s.healthStatus == BATTERY_STATUS_OK);
++  assert(s.energyValid && s.fullPackKwhX10 == 729 && s.bolKwhX10 == 788);
++
++  // Only 0x352: SOC falls back to energy, health has no baseline.
++  reset();
++  send352(750, 513, 38);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.socValid && s.socSource == BATTERY_SOC_SOURCE_ENERGY && s.socX10 == 667);
++  assert(!s.healthValid && s.healthStatus == BATTERY_STATUS_NO_BASELINE);
++
++  // Standard Body+Chassis: Vehicle bus is CAN A, CAN B frames are ignored.
++  reset();
++  send292(684, 788, 1);
++  send352(729, 513, 38, 1);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.rx292 == 0 && s.rx352 == 0 && !s.socValid);
++
++  // YL PARTY+VH: Vehicle bus is CAN B, CAN A frames are ignored.
++  reset();
++  vehicleOnA = false; vehicleOnB = true;
++  send292(684, 788, 0);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.rx292 == 0);
++  send292(684, 788, 1);
++  send352(729, 513, 38, 1);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.socValid && s.healthValid && s.healthX10 == 925);
++
++  // PARTY+CHASSIS: no Vehicle bus, nothing is read.
++  reset();
++  vehicleOnA = false; vehicleOnB = false;
++  send292(684, 788, 0); send292(684, 788, 1);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.rx292 == 0 && s.socStatus == BATTERY_STATUS_NO_DATA);
++  vehicleOnA = true; vehicleOnB = false;
++
++  // A bad frame does not overwrite the last good value.
++  reset();
++  send292(684, 788);
++  send292(1015, 788);                      // out of range
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.socValid && s.socX10 == 684);
++  assert(s.bad292 == 1 && s.lastBadReason == BATTERY_STATUS_OUT_OF_RANGE && s.lastBadId == 0x292);
++
++  // BOL is sticky: a later frame with SNA BOL keeps the baseline.
++  reset();
++  send292(684, 788);
++  send292(683, BATTERY_BOL_SNA);
++  send352(729, 513, 38);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.bolValid && s.bolKwhX10 == 788 && s.healthValid);
++
++  // Stale: no fresh frames for longer than BATTERY_FRESH_MS.
++  reset();
++  send292(684, 788);
++  send352(729, 513, 38);
++  fakeNow += BATTERY_FRESH_MS + 1;
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(!s.socValid && s.socStatus == BATTERY_STATUS_STALE);
++  assert(!s.healthValid && s.healthStatus == BATTERY_STATUS_STALE);
++  assert(s.socAgeMs == BATTERY_FRESH_MS + 1);
++
++  // 0x292 stale but 0x352 fresh: falls back instead of going blank.
++  reset();
++  send292(684, 788);
++  fakeNow += BATTERY_FRESH_MS + 1;
++  send352(750, 513, 38);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.socValid && s.socSource == BATTERY_SOC_SOURCE_ENERGY);
++  assert(s.healthValid);   // baseline survived, energy fresh
++
++  // Only bad frames ever: the reason is reported, not NO_DATA.
++  reset();
++  send352(BATTERY_ENERGY_SNA, 0, 0);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(!s.energyValid && s.energyStatus == BATTERY_STATUS_SNA);
++  assert(s.socStatus == BATTERY_STATUS_SNA && s.healthStatus == BATTERY_STATUS_SNA);
++
++  // Frames of the wrong length are counted as bad.
++  reset();
++  uint8_t shortFrame[6] = {};
++  batteryRuntimeIngestPhysical(0, 0x292, 6, shortFrame);
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.rx292 == 1 && s.bad292 == 1 && s.socStatus == BATTERY_STATUS_BAD_DLC);
++
++  // Extended / oversize inputs never reach the decoder.
++  reset();
++  { can_frame f = {}; f.can_id = 0x80000292u; f.can_dlc = 8; batteryRuntimeIngestCanA(f); }  // extended
++  { can_frame f = {}; f.can_id = 0x292u; f.can_dlc = 9; batteryRuntimeIngestCanA(f); }          // oversize
++  { twai_message_t f = {}; f.identifier = 0x292u; f.rtr = true; f.data_length_code = 8;
++    vehicleOnB = true; batteryRuntimeIngestCanB(f); vehicleOnB = false; }                         // remote
++  batteryRuntimeSnapshot(fakeNow, s);
++  assert(s.rx292 == 0);
++
++  printf("battery_runtime (T2CAN): all assertions passed\n");
++  return 0;
++}
+diff --git a/web_api.h b/web_api.h
+index dfd9b15..2ec187f 100644
+--- a/web_api.h
++++ b/web_api.h
+@@ -4212,6 +4212,69 @@ static String preheatStatsToJson() {
+   return j;
+ }
+ 
++// ---------------------------------------------------------------------------
++// Battery SOC / SOH (read-only, battery_runtime.h).
++//
++// Values are null - never 0 - whenever they are not valid, so a client cannot
++// mistake "unknown" for "empty". Each block carries its own status string
++// (batteryStatusNamePure) and age, so STALE / SNA / INCONSISTENT reach the app
++// unchanged. Field names batterySoc / rangeKm style keys are what the app
++// already searches for; healthPct is new.
++// ---------------------------------------------------------------------------
++static void batteryWriteFixedOrNull(JsonWriterArduino &jw, const char *key, bool valid,
++                                    uint16_t x10) {
++  if (valid) jw.fixed(key, (int32_t)x10, 1);
++  else jw.raw(key, "null");
++}
++
++// Compact form for the home snapshot: two numbers and their status.
++static void batteryWriteSummary(JsonWriterArduino &jw, const BatteryRuntimeSnapshot &b) {
++  batteryWriteFixedOrNull(jw, "batterySoc", b.socValid, b.socX10);
++  jw.string("socStatus", batteryStatusNamePure(b.socStatus));
++  batteryWriteFixedOrNull(jw, "healthPct", b.healthValid, b.healthX10);
++  jw.string("healthStatus", batteryStatusNamePure(b.healthStatus));
++}
++
++static String batteryStatsToJson() {
++  BatteryRuntimeSnapshot b = {};
++  batteryRuntimeSnapshot((uint32_t)millis(), b);
++  String j;
++  j.reserve(720);
++  JsonWriterArduino jw(j);
++  jw.boolean("ok", true);
++  batteryWriteSummary(jw, b);
++  jw.string("socSource", batterySocSourceName(b.socSource));
++  jw.u32("socAgeMs", b.socAgeMs);
++  batteryWriteFixedOrNull(jw, "socMin", b.socDetailValid, b.socMinX10);
++  batteryWriteFixedOrNull(jw, "socMax", b.socDetailValid, b.socMaxX10);
++  batteryWriteFixedOrNull(jw, "socAve", b.socDetailValid, b.socAveX10);
++  // Unclamped ratio: a nearly new pack may read a little above 100 %.
++  batteryWriteFixedOrNull(jw, "healthRawPct", b.healthValid, b.healthRawX10);
++  batteryWriteFixedOrNull(jw, "fullPackKwh", b.energyValid, b.fullPackKwhX10);
++  batteryWriteFixedOrNull(jw, "nominalRemainingKwh", b.energyValid, b.nominalRemainingKwhX10);
++  batteryWriteFixedOrNull(jw, "bufferKwh", b.energyValid && b.bufferValid, b.bufferKwhX10);
++  batteryWriteFixedOrNull(jw, "beginningOfLifeKwh", b.bolValid, b.bolKwhX10);
++  if (b.energyValid) jw.boolean("fullChargeComplete", b.fullChargeComplete);
++  else jw.raw("fullChargeComplete", "null");
++  jw.string("energyStatus", batteryStatusNamePure(b.energyStatus));
++  jw.u32("energyAgeMs", b.energyAgeMs);
++  jw.u32("rx292", b.rx292);
++  jw.u32("rx352", b.rx352);
++  jw.u32("bad292", b.bad292);
++  jw.u32("bad352", b.bad352);
++  jw.string("lastBadReason", batteryStatusNamePure(b.lastBadReason));
++  char id[8];
++  snprintf(id, sizeof(id), "0x%03X", (unsigned)b.lastBadId);
++  jw.string("lastBadId", b.lastBadId ? id : "");
++  jw.finish();
++  return j;
++}
++
++static void httpBatteryStats() {
++  server.sendHeader("Cache-Control", "no-store");
++  server.send(200, "application/json", batteryStatsToJson());
++}
++
+ static void httpPreheatStats() {
+   server.send(200, "application/json", preheatStatsToJson());
+ }
+@@ -5228,6 +5291,13 @@ static String homeSlowSnapshotToJson() {
+   jw.beginObject("lab3f8");
+   jw.u32("alcMode", alcModeLocal);
+   jw.endObject();
++  // Battery summary rides the slow snapshot (every second poll): SOC and health
++  // change on a scale of minutes, and the app already merges slow groups.
++  BatteryRuntimeSnapshot battery = {};
++  batteryRuntimeSnapshot((uint32_t)millis(), battery);
++  jw.beginObject("battery");
++  batteryWriteSummary(jw, battery);
++  jw.endObject();
+   jw.finish();
+   return j;
+ }
+@@ -5924,6 +5994,7 @@ static void webTask(void *arg) {
+     server.on("/api/features/tlssc-restore", HTTP_POST, httpFeatureTlsscRestore);
+     server.on("/api/features/preheat", HTTP_POST, httpFeaturePreheat);
+     server.on("/api/preheat/stats", HTTP_GET, httpPreheatStats);
++    server.on("/api/battery/stats", HTTP_GET, httpBatteryStats);
+     server.on("/api/preheat/set", HTTP_POST, httpPreheatSet);
+     server.on("/api/features/s3xy", HTTP_POST, httpFeatureS3xy);
+     server.on("/api/das/stats", HTTP_GET, httpDasTelemetryStats);
