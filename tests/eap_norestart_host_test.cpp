@@ -31,7 +31,7 @@ static int g_sent=0; static uint8_t g_lastDlc=0; esp_err_t p4CanSendFrame(const 
 static portMUX_TYPE serviceSettingsMux; static bool chinaRestoreEnabled=true;
 #define pdMS_TO_TICKS(x) (x)
 #define esp_system_h_stub
-#include "../source/p4can-3353-zh-batt1/eap_norestart.h"
+#include "../source/p4can-3353-zh-batt2/eap_norestart.h"
 // ---- helpers ----
 static void resetAll(){ // simulate fresh boot statics
   eapNrEnabled=true;memset(eapNrFrame,0,6);eapNrFrameValid=eapNrPersisted=eapNrPersistPending=false;

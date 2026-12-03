@@ -1,5 +1,5 @@
 diff --git a/T2CAN-Universal-v3.30.3-LP_YL.ino b/T2CAN-Universal-v3.30.3-LP_YL.ino
-index e185bc6..6ca0699 100644
+index e185bc6..6451552 100644
 --- a/T2CAN-Universal-v3.30.3-LP_YL.ino
 +++ b/T2CAN-Universal-v3.30.3-LP_YL.ino
 @@ -43,6 +43,7 @@
@@ -15,7 +15,7 @@ index e185bc6..6ca0699 100644
  #include "json_writer_arduino.h"
  
 -#define FW_VERSION "v3.30.3"
-+#define FW_VERSION "v3.30.3-batt1"
++#define FW_VERSION "v3.30.3-batt2"
  
  #include "continuous_ap_fsm_pure.h"
  #include "t2can_core_state.h"
@@ -871,10 +871,10 @@ index 0000000..7d67954
 +  return 0;
 +}
 diff --git a/web_api.h b/web_api.h
-index dfd9b15..2ec187f 100644
+index dfd9b15..e57d30e 100644
 --- a/web_api.h
 +++ b/web_api.h
-@@ -4212,6 +4212,69 @@ static String preheatStatsToJson() {
+@@ -4212,6 +4212,70 @@ static String preheatStatsToJson() {
    return j;
  }
  
@@ -893,12 +893,15 @@ index dfd9b15..2ec187f 100644
 +  else jw.raw(key, "null");
 +}
 +
-+// Compact form for the home snapshot: two numbers and their status.
++// Compact form for the home snapshot: SOC, health, and the two capacities the
++// health ratio is made of (the app card shows full pack, the detail chart both).
 +static void batteryWriteSummary(JsonWriterArduino &jw, const BatteryRuntimeSnapshot &b) {
 +  batteryWriteFixedOrNull(jw, "batterySoc", b.socValid, b.socX10);
 +  jw.string("socStatus", batteryStatusNamePure(b.socStatus));
 +  batteryWriteFixedOrNull(jw, "healthPct", b.healthValid, b.healthX10);
 +  jw.string("healthStatus", batteryStatusNamePure(b.healthStatus));
++  batteryWriteFixedOrNull(jw, "fullPackKwh", b.energyValid, b.fullPackKwhX10);
++  batteryWriteFixedOrNull(jw, "beginningOfLifeKwh", b.bolValid, b.bolKwhX10);
 +}
 +
 +static String batteryStatsToJson() {
@@ -916,10 +919,8 @@ index dfd9b15..2ec187f 100644
 +  batteryWriteFixedOrNull(jw, "socAve", b.socDetailValid, b.socAveX10);
 +  // Unclamped ratio: a nearly new pack may read a little above 100 %.
 +  batteryWriteFixedOrNull(jw, "healthRawPct", b.healthValid, b.healthRawX10);
-+  batteryWriteFixedOrNull(jw, "fullPackKwh", b.energyValid, b.fullPackKwhX10);
 +  batteryWriteFixedOrNull(jw, "nominalRemainingKwh", b.energyValid, b.nominalRemainingKwhX10);
 +  batteryWriteFixedOrNull(jw, "bufferKwh", b.energyValid && b.bufferValid, b.bufferKwhX10);
-+  batteryWriteFixedOrNull(jw, "beginningOfLifeKwh", b.bolValid, b.bolKwhX10);
 +  if (b.energyValid) jw.boolean("fullChargeComplete", b.fullChargeComplete);
 +  else jw.raw("fullChargeComplete", "null");
 +  jw.string("energyStatus", batteryStatusNamePure(b.energyStatus));
@@ -944,7 +945,7 @@ index dfd9b15..2ec187f 100644
  static void httpPreheatStats() {
    server.send(200, "application/json", preheatStatsToJson());
  }
-@@ -5228,6 +5291,13 @@ static String homeSlowSnapshotToJson() {
+@@ -5228,6 +5292,13 @@ static String homeSlowSnapshotToJson() {
    jw.beginObject("lab3f8");
    jw.u32("alcMode", alcModeLocal);
    jw.endObject();
@@ -958,7 +959,7 @@ index dfd9b15..2ec187f 100644
    jw.finish();
    return j;
  }
-@@ -5924,6 +5994,7 @@ static void webTask(void *arg) {
+@@ -5924,6 +5995,7 @@ static void webTask(void *arg) {
      server.on("/api/features/tlssc-restore", HTTP_POST, httpFeatureTlsscRestore);
      server.on("/api/features/preheat", HTTP_POST, httpFeaturePreheat);
      server.on("/api/preheat/stats", HTTP_GET, httpPreheatStats);
