@@ -1,8 +1,7 @@
 # 封禁 / TLSSC 恢复：eapnr4
 
 eapnr4 在 eapnr3 基础上收紧了 0x331 的发送，并补齐排查「挂 P 档车机随机重启」需要的计数。补发窗口的开窗、结束规则与 eapnr3 完全相同。
-
-部分做法参考了 [VictorHall6055/P4can-universal-noreboot-plus](https://github.com/VictorHall6055/P4can-universal-noreboot-plus) 的 `tlssc_norestart.h`。它更激进的部分（6 s / 4.5 s 开窗、改写失败即补发、最高发送优先级、与原版改写并行）**没有引入**：这些会在车机醒着时额外写 0x331，正是车机重启的已知诱因。
+（6 s / 4.5 s 开窗、改写失败即补发、最高发送优先级、与原版改写并行）**没有引入**：这些会在车机醒着时额外写 0x331，正是车机重启的已知诱因。
 
 ## 改了什么
 
