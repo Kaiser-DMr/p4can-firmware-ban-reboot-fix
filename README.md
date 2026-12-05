@@ -5,7 +5,7 @@
 > 开启「封禁车辆」或「恢复 TLSSC」之后，车机不再频繁重启，也不用每次人工重启车机。
 > 基于 P4-CAN Universal **v3.35.3** 源码重编，附带前后灯爆闪（App 一键触发），兼容 **P4CAN Companion** App。
 
-[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr4--batt2-blue)](../../releases)
+[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr7--batt2-blue)](../../releases)
 [![Base](https://img.shields.io/badge/base-P4--CAN%20Universal%203.35.3-lightgrey)](https://github.com/06066060606060/P4can-universal-unlock)
 [![App](https://img.shields.io/badge/app-P4CAN%20Companion%203.60%2B-green)](https://github.com/Kaiser-DMr/p4can-companion)
 [![License](https://img.shields.io/badge/license-GPLv3-orange)](LICENSE)
@@ -36,8 +36,8 @@
 
 固件基线是上游 `06066060606060/P4can-universal-unlock` 的 **3.35.3**（目前最新公开源码），在此之上合并了两组改动：
 
-1. **封禁 / TLSSC 恢复重启修复**（`eap_norestart.h` + `service_settings.h`，代号 `eapnr4`，见 [`docs/封禁重启修复-eapnr4.md`](docs/封禁重启修复-eapnr4.md)）——本仓库的主题
-2. **前大灯爆闪 + 后雾灯爆闪**（`headlight_strobe.h` / `rear_fog_strobe.h`），带 HTTP 接口，App 可一键触发
+1. **封禁 / TLSSC 恢复重启修复**（`eap_norestart.h`，代号 `eapnr7`）——本仓库的主题，见 [`docs/免重启-根因与修复-eapnr5.md`](docs/免重启-根因与修复-eapnr5.md)
+2. **前大灯爆闪 + 后雾灯爆闪**（`headlight_strobe.h` / `rear_fog_strobe.h`），带 HTTP 接口，App 可一键触发；**无拨杆车型**用合成 0x249 帧，并支持「连按远光灯 3 下开始 / 按住约 0.5 s 退出」，见 [`docs/无拨杆车型远光爆闪-eapnr6.md`](docs/无拨杆车型远光爆闪-eapnr6.md)、[`docs/无杆车型爆闪手势-eapnr7.md`](docs/无杆车型爆闪手势-eapnr7.md)
 3. **电池电量与健康度**（`battery_pure.h` / `battery_runtime.h`，代号 `batt2`），只读，见 [`docs/电池电量与健康度.md`](docs/电池电量与健康度.md)
 
 T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度（不含爆闪与补发修复）。
@@ -48,7 +48,18 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 ## 下载
 
-### 推荐 P4：`eapnr4-batt2`（爆闪 + 封禁重启修复 eapnr4 + 电池电量 / 健康度）
+### 推荐 P4：`eapnr7-batt2`（重启修复 + 无拨杆爆闪手势 + 电池电量 / 健康度）
+
+| 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
+|---|---|---|---|---|
+| [`P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,578,352 | `cdb77a25ccf1` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,576,608 | `e17701d54fbc` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,573,552 | `0a4429558228` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,571,808 | `b99af032a171` |
+
+上一版 `eapnr4-batt2` 仍保留在 [`releases/fw-eapnr4`](../../releases/tag/fw-eapnr4)，回滚时用它。
+
+### 旧版 P4：`eapnr4-batt2`（爆闪 + 封禁重启修复 eapnr4 + 电池电量 / 健康度）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
