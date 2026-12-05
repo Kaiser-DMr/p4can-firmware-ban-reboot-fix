@@ -40,6 +40,7 @@ static void resetAll(){ // simulate fresh boot statics
   eapNrPowerOnBoot=eapNrAsleep=false;eapNrQuietSinceMs=eapNrLastTickMs=eapNrLastRxCount=0;eapNrWakeCount=0;
   eapNrWindowActive=eapNrWindowDone=eapNrBootEligible=false;eapNrArmReason=eapNrEndReason=0;eapNrArmedMs=0;eapNrBurst=0;
   eapNrStockRx=eapNrStockMs=eapNrReplayOk=eapNrReplayFail=eapNrReplayBusy=eapNrReplaySkip=eapNrLastReplayMs=0;
+  eapNrWindows=0;eapNrStockHold=false;eapNrStockYield=0;eapNrStockSeqAtEnd=0;eapNrLastBusMs=0;
   g_sent=0;g_ms=1000;p4CanRxCount[1]=0;
 }
 static void rxOther(){p4CanRxCount[1]++;}
@@ -55,8 +56,10 @@ int main(){
   resetAll(); nvs.clear(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; eapNrLoad();
   run(300,false); CHECK(g_sent==0,"总线休眠时不发");
   run(400,true); int s1=g_sent; CHECK(s1>=3&&s1<=5,"唤醒后 10Hz 补发"); CHECK(g_lastDlc==6,"DLC=6");
-  run(500,true,true); CHECK(!eapNrWindowActive && eapNrEndReason==EAP_NR_END_STOCK,"车端 0x331 出现即结束");
-  int s2=g_sent; run(5000,true,true,3000); CHECK(g_sent==s2,"之后原车帧间隔 3s 也不再交替注入");
+  // eapnr4：车端出现不再结束窗口，只让位；0x331 静默 6 s 才恢复补发
+  run(500,true,true); CHECK(eapNrWindowActive && eapNrStockHold,"车端 0x331 后窗口保持，补发让位");
+  int s2=g_sent; run(5000,true,true,3000); CHECK(g_sent==s2,"原车帧间隔 3s：让位，不交替注入");
+  run(7000,true,false); CHECK(g_sent>s2 && !eapNrStockHold,"0x331 静默 6s 后恢复补发");
 
   // B: software reboot while car awake -> no replay
   puts("B: 车醒着时 P4 软件重启（App 重启 / OTA）");
@@ -67,7 +70,8 @@ int main(){
   puts("C: P4 常电，车辆休眠 20s 后唤醒");
   run(20000,false); CHECK(eapNrAsleep,"检测到休眠");
   run(300,true); CHECK(eapNrWindowActive && eapNrArmReason==EAP_NR_ARM_WAKE && g_sent>0,"唤醒后开窗补发");
-  run(200,true,true); CHECK(!eapNrWindowActive,"车端 0x331 后结束");
+  const int sc=g_sent; run(200,true,true);
+  CHECK(g_sent==sc && eapNrStockHold,"车端 0x331 后让位（窗口不结束）");
 
   // D: power-on, car wakes but never sends 0x331 -> stops at 60s
   puts("D: 唤醒后车端一直不发 0x331");
@@ -110,5 +114,33 @@ int main(){
   resetAll(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; chinaRestoreEnabled=true; g_isYl=true; eapNrLoad();
   run(3000,true); CHECK(g_sent==0 && !eapNrWindowActive,"YL 不开窗、不补发");
   g_isYl=false;
+
+  // L: 窗口超时结束后，车机又重启（0x331 静默 6 s）→ 有界重开一次
+  puts("L: 窗口到期后车机重启");
+  resetAll(); nvs.clear(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; eapNrLoad();
+  run(300,false);                               // 休眠
+  run(400,true);                                // 唤醒，车端还没发 0x331 → 开窗
+  CHECK(eapNrWindows==1,"首次开窗");
+  int sA=g_sent; run(1000,true,true,200);        // 车机开始发 0x331 → 让位
+  CHECK(g_sent==sA && eapNrStockHold,"车端在发，补发让位");
+  run(62000,true,true,200);                     // 车端一直发 → 窗口 60 s 到期
+  CHECK(eapNrEndReason==EAP_NR_END_TIMEOUT && !eapNrWindowActive,"60 s 到期结束");
+  int s5=g_sent; run(7000,true,false);           // 车机重启：总线上还有别的报文，0x331 静默
+  CHECK(eapNrWindows==2 && eapNrWindowActive && g_sent>s5,"静默 6s 后重开窗口并补发");
+
+  // M: 重开次数有上限，不会无限往总线上写
+  puts("M: 重开次数上限");
+  for(int k=0;k<4;k++){ run(63000,true,false); }
+  CHECK(eapNrWindows<=EAP_NR_MAX_WINDOWS,"不超过 EAP_NR_MAX_WINDOWS 次");
+
+  // N: 车辆休眠（总线全静默）不得重开
+  puts("N: 车辆休眠不重开");
+  resetAll(); nvs["frame6"]="1B2233445566"; g_rr=ESP_RST_POWERON; eapNrLoad();
+  run(300,true); run(62000,true);                // 窗口无车端 0x331 → 60 s 到期
+  CHECK(!eapNrWindowActive,"窗口到期");
+  const int w=eapNrWindows; const int s6=g_sent;
+  run(30000,false);                             // 总线全静默 = 车辆睡着了
+  CHECK(eapNrWindows==w && g_sent==s6,"休眠期间不重开、不发");
+
   printf("\n%s (%d failures)\n", fails?"FAILED":"ALL PASSED", fails); return fails;
 }
