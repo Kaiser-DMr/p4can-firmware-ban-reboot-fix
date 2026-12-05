@@ -134,11 +134,34 @@ static inline void headlightStrobeSetBlocked(const char *reason) {
   portEXIT_CRITICAL(&headlightStrobeMux);
 }
 
+// ── 模板：有真帧用真帧，无拨杆车型用合成基帧 ─────────────────────
+// 无拨杆车型（Highland 3 / 新 Y 等）没有 SCCM 拨杆，总线上可能一帧 0x249 都没有，
+// 旧实现因此直接拦成 STALKLESS_UNSUPPORTED，远光爆闪用不了。
+// 这里按上游做法：没有真帧时用全 0 基帧（d2=d3=0，与原 SUPER_3CAN 表等价），
+// 高灯 nibble 由我们写、计数器与 CRC 仍按 0x249 模型算，所以帧本身是合法的。
+static volatile bool hsSyntheticTemplate = false;
+static volatile uint32_t hsSyntheticTx = 0;
+static volatile uint32_t hsSyntheticStarts = 0;
+
+static bool headlightStrobeTemplate(uint8_t &counter, uint8_t stock[4], bool &synthetic) {
+  if (stalkFrameSnapshot(counter, stock)) {
+    synthetic = false;
+    return true;
+  }
+  if (activeTurnSignalVariant != TURN_SIGNAL_STALKLESS) return false;
+  memset(stock, 0, 4);
+  synthetic = true;
+  return true;
+}
+
 // 用最新真实 0x249 模板发一帧；高灯 nibble 单独覆盖，转向/其它位保持模板值。
+// 无拨杆车型没有模板时改用合成基帧（见上）。
 static bool headlightStrobeSend(uint8_t beam) {
   uint8_t counter = 0;
   uint8_t stock[4] = {0};
-  if (!stalkFrameSnapshot(counter, stock)) return false;
+  bool synthetic = false;
+  if (!headlightStrobeTemplate(counter, stock, synthetic)) return false;
+  if (synthetic) hsSyntheticTx++;
 
   stock[1] = (uint8_t)((stock[1] & 0xCFu) | ((beam & 0x03u) << 4));
   const uint8_t turn = (uint8_t)(stock[2] & 0x0Fu);
@@ -194,8 +217,15 @@ static bool headlightStrobeBegin(uint8_t source) {
     headlightStrobeSetBlocked("ALREADY_ACTIVE");
     return false;
   }
-  if (activeTurnSignalVariant != TURN_SIGNAL_STALK) {
-    headlightStrobeSetBlocked("STALKLESS_UNSUPPORTED");
+  // 无拨杆车型不再直接拦截：没有 0x249 模板时用合成基帧（见 headlightStrobeTemplate）。
+  // 既不是有拨杆也不是无拨杆（变体还没判定出来）时仍然拦住，避免瞎发帧。
+  if (activeTurnSignalVariant != TURN_SIGNAL_STALK &&
+      activeTurnSignalVariant != TURN_SIGNAL_STALKLESS) {
+    headlightStrobeSetBlocked("VARIANT_UNKNOWN");
+    return false;
+  }
+  if (!activeProfileIsYl() && !activeCanAIsBody()) {
+    headlightStrobeSetBlocked("BUS_UNSUPPORTED");
     return false;
   }
   // HOLD（物理拨杆）不受 trigger 选择影响；APP/S3XY 必须与配置一致。
@@ -206,10 +236,13 @@ static bool headlightStrobeBegin(uint8_t source) {
 
   uint8_t counter = 0;
   uint8_t stock[4] = {0};
-  if (!stalkFrameSnapshot(counter, stock)) {
+  bool synthetic = false;
+  if (!headlightStrobeTemplate(counter, stock, synthetic)) {
     headlightStrobeSetBlocked("NO_STOCK_TEMPLATE");
     return false;
   }
+  hsSyntheticTemplate = synthetic;
+  if (synthetic && hsSyntheticStarts < 0xFFFFFFFFu) hsSyntheticStarts++;
 
   bool turnBusy = false;
   portENTER_CRITICAL(&blinkAMux);

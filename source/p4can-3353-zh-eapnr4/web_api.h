@@ -6700,8 +6700,13 @@ static String headlightStrobeJson() {
   jw.u32("elapsedMs", headlightStrobeState.active
                           ? (uint32_t)(millis() - headlightStrobeState.startedAtMs)
                           : 0);
-  jw.boolean("supported", activeTurnSignalVariant == TURN_SIGNAL_STALK);
-  jw.string("stalkVariant", activeTurnSignalVariant == TURN_SIGNAL_STALK ? "STALK" : "STALKLESS");
+  jw.boolean("supported", activeTurnSignalVariant != TURN_SIGNAL_UNSET);
+  jw.string("stalkVariant", activeTurnSignalVariant == TURN_SIGNAL_STALK ? "STALK"
+                            : (activeTurnSignalVariant == TURN_SIGNAL_STALKLESS ? "STALKLESS" : "UNSET"));
+  // 无拨杆车型没有 0x249 模板时用合成基帧：界面据此提示“合成帧”，便于上车判读。
+  jw.string("templateSource", hsSyntheticTemplate ? "synthetic" : "stock");
+  jw.u32("syntheticStarts", hsSyntheticStarts);
+  jw.u32("syntheticTx", hsSyntheticTx);
   jw.boolean("active", active);
   jw.string("state", stateName);
   jw.u32("flashesDone", headlightStrobeState.flashesDone);
