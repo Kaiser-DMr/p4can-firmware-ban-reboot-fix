@@ -1,4 +1,6 @@
-# baicyber/P4can-No-Reboot · 无拨杆车型「远光键 ×3」爆闪（hb3）
+# [已撤下] baicyber/P4can-No-Reboot · 无拨杆车型「远光键 ×3」爆闪（hb3）
+
+> **已撤下**：此版本存在问题，安装包已停止提供，请勿刷入。本文仅保留作记录。
 
 ## 基线
 
@@ -63,9 +65,4 @@ python3 source/firmware/P4can-unlock-more/tools/build_dashboard.py   # 重建内
 
 ## 产物
 
-| 文件 | 芯片 | 大小 | SHA-256 |
-|---|---|---|---|
-| `firmware/baicyber/P4can-No-Reboot-v3.29.3-hb3-REV3-ota.bin` | P4 v3.x | 1,522,896 | `1da4e7089ab2` |
-| `firmware/baicyber/P4can-No-Reboot-v3.29.3-hb3-REV1-ota.bin` | P4 v1.x | 1,521,152 | `30b1c38be098` |
-
-两个包都由「干净克隆 `32b2351` + `git apply` 补丁」构建，内嵌页面已校验与 `dashboard_source.html` 逐字节一致。
+已撤下，不再提供。

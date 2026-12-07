@@ -1,2 +1,0 @@
-30b1c38be09832e53b1af5b01048a4a85f95928bd3d1c12e6d9b216107c76e85  P4can-No-Reboot-v3.29.3-hb3-REV1-ota.bin
-1da4e7089ab2edf0b221e5fd987582ec5bb6e0e526a184f8b31debf60f06c56e  P4can-No-Reboot-v3.29.3-hb3-REV3-ota.bin
