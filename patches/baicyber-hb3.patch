@@ -1,0 +1,133 @@
+diff --git a/source/firmware/P4can-unlock-more/P4can-unlock-more.ino b/source/firmware/P4can-unlock-more/P4can-unlock-more.ino
+index 0119dea..f57b189 100644
+--- a/source/firmware/P4can-unlock-more/P4can-unlock-more.ino
++++ b/source/firmware/P4can-unlock-more/P4can-unlock-more.ino
+@@ -68,7 +68,7 @@
+ #include "text_format_arduino.h"
+ #include "json_writer_arduino.h"
+ 
+-#define FW_VERSION "v3.29.3"
++#define FW_VERSION "v3.29.3-hb3"
+ 
+ #include "continuous_ap_fsm_pure.h"
+ #include "p4can_core_state.h"
+diff --git a/source/firmware/P4can-unlock-more/dashboard_source.html b/source/firmware/P4can-unlock-more/dashboard_source.html
+index 65d03db..9773ee9 100644
+--- a/source/firmware/P4can-unlock-more/dashboard_source.html
++++ b/source/firmware/P4can-unlock-more/dashboard_source.html
+@@ -2781,7 +2781,9 @@ setInterval(()=>{if(universalBootReady){pollTick(false);renderHeartbeatSnapshot(
+   function renderLighting(s){
+     var a=q('lightingAp'),b=q('lightingHighStrobe'),f=q('lightingRearFog'),k=q('lightingBrake');
+     if(a){a.checked=!!(s&&s.apForcedHighBeam);a.disabled=lightingBusy||!s||!s.stalkSupported;}
+-    if(b){b.checked=!!(s&&s.highBeamStrobe);b.disabled=lightingBusy||!s||!s.stalkSupported;}
++    /* 无杆车型（Highland/Juniper）没有拨杆：开关用 highStrobeSupported 放开，
++       触发走「远光键 ×3」（固件里 ffLightHighBeamButtonFeed）。 */
++    if(b){b.checked=!!(s&&s.highBeamStrobe);b.disabled=lightingBusy||!s||!(s.stalkSupported||s.highStrobeSupported);}
+     if(f){f.checked=!!(s&&s.rearFogStrobe);f.disabled=lightingBusy||!s;}
+     if(k){k.value=String(s&&s.dynamicBrakeMode!==undefined?s.dynamicBrakeMode:0);k.disabled=lightingBusy||!s;}
+     var st=q('lightingStatus');
+diff --git a/source/firmware/P4can-unlock-more/feifan_lighting.h b/source/firmware/P4can-unlock-more/feifan_lighting.h
+index ec93919..6b326d6 100644
+--- a/source/firmware/P4can-unlock-more/feifan_lighting.h
++++ b/source/firmware/P4can-unlock-more/feifan_lighting.h
+@@ -42,6 +42,19 @@ struct FfLightingTemplate {
+   uint8_t data[8] = {}, last[8] = {}, counter = 0;
+ };
+ 
++// 无杆车型（Highland / Juniper）没有拨杆：远光键按 3 下开始，再按一次停下。
++//
++// 判定信号取 0x3F5 VCFRONT_lighting 的高灯状态（车自己报的结果），不猜按键位：
++//   0 IDLE / 1 INTERMITTENT / 2 LATCHED / 3 DAS_AUTO
++// 运行中怎么把“司机按键”和爆闪自己造成的 1↔0 区分开：
++//   · 进入 LATCHED(2) → 立刻停（按一下把远光点亮）；
++//   · 非 IDLE 连续保持 ≥ LIGHTING_HB_PRESS_MS → 认定司机按住，停。
++// 我们自己的半周期只有 70 ms，撑不到这个门限，不会被自己误判。
++static constexpr uint32_t LIGHTING_HB_PRESSES   = 3u;
++static constexpr uint32_t LIGHTING_HB_WINDOW_MS = 2500u;
++static constexpr uint32_t LIGHTING_HB_GUARD_MS  = 120u;
++static constexpr uint32_t LIGHTING_HB_PRESS_MS  = 400u;
++
+ struct FfLightingState {
+   uint32_t epoch = 0;
+   FfLightingTemplate stalk, body, vehicle;   // 0x249 / 0x3E9 / 0x273
+@@ -60,6 +73,9 @@ struct FfLightingState {
+   LightingHs2Pure hs2 = {};
+   LightingHsTriplePullPure hsGesture = {};
+   uint8_t prevStalkDir = 0;
++  // 无杆车型远光键手势（0x3F5 高灯状态边沿）
++  uint8_t hbPrev = 0xFF, hbPresses = 0;
++  uint32_t hbFirstMs = 0, hbLastEdgeMs = 0, hbRiseMs = 0;
+   uint32_t hs2LastTxMs = 0;
+ 
+   // 后雾灯频闪：瞬时手势，20 下 = 40 个半周期
+@@ -128,6 +144,51 @@ static bool ffLightSave() {
+ }
+ 
+ // ── 观察：三路 CAN 都喂进来 ─────────────────────────────────
++// 无杆车型：远光键 ×3 开始 / 再按一次（或按住 0.4 s）停止。
++// 只在 STALKLESS 车型生效，避免有杆车拉拨杆时和「三连拨」重复计数。
++static void ffLightHighBeamButtonFeed(FfLightingState &s, uint8_t state, uint32_t ms) {
++  if (!ffLightStrobe) { s.hbPrev = state; s.hbPresses = 0; s.hbRiseMs = 0; return; }
++  if (activeTurnSignalVariant != TURN_SIGNAL_STALKLESS) return;
++
++  if (state == s.hbPrev) {
++    if (lightingHs2RunningPure(s.hs2) && state != 0u && s.hbRiseMs &&
++        (uint32_t)(ms - s.hbRiseMs) >= LIGHTING_HB_PRESS_MS) {
++      lightingHs2DisarmPure(s.hs2);
++      s.hbRiseMs = 0; s.hbPresses = 0;
++    }
++    return;
++  }
++  const uint8_t prev = s.hbPrev;
++  s.hbPrev = state;
++
++  if (lightingHs2RunningPure(s.hs2)) {
++    if (state != 0u) {
++      if (prev == 0u) s.hbRiseMs = ms ? ms : 1u;
++    } else {
++      s.hbRiseMs = 0;
++    }
++    if (state == 2u && prev != 2u) {
++      lightingHs2DisarmPure(s.hs2);
++      s.hbRiseMs = 0; s.hbPresses = 0;
++    }
++    return;
++  }
++
++  s.hbRiseMs = (state != 0u) ? (ms ? ms : 1u) : 0;
++  if (state != 1u && state != 2u) return;
++  if (s.hbLastEdgeMs && (uint32_t)(ms - s.hbLastEdgeMs) < LIGHTING_HB_GUARD_MS) return;
++  s.hbLastEdgeMs = ms;
++  if (s.hbPresses == 0u || (uint32_t)(ms - s.hbFirstMs) > LIGHTING_HB_WINDOW_MS) {
++    s.hbPresses = 1; s.hbFirstMs = ms;
++  } else if (s.hbPresses < 0xFFu) {
++    s.hbPresses++;
++  }
++  if (s.hbPresses >= LIGHTING_HB_PRESSES) {
++    s.hbPresses = 0;
++    lightingHs2ArmPure(s.hs2, ms ? ms : 1u);
++  }
++}
++
+ static void ffLightingObserve(uint8_t bus, uint16_t id, uint8_t dlc,
+                               const uint8_t *data, uint32_t epoch, uint32_t ms) {
+   if (!data || dlc > 8u || id > 0x7FFu || epoch == 0u) return;
+@@ -150,6 +211,7 @@ static void ffLightingObserve(uint8_t bus, uint16_t id, uint8_t dlc,
+     if (id == 0x3F5u && dlc >= 5u) {
+       s.beam5 = lightingHighBeamControlStatePure(data);
+       s.beamD4 = data[4]; s.beam5Ms = ms;
++      ffLightHighBeamButtonFeed(s, s.beam5, ms);
+     }
+     if (id == 0x3F6u && dlc >= 1u) {
+       s.beam6 = lightingHighBeamLeftStatusPure(data); s.beam6Ms = ms;
+@@ -421,6 +483,10 @@ static String ffLightingConfigJson() {
+   j += ",\"dynamicBrakeMode\":"; j += String((unsigned)mode);
+   j += ",\"running\":"; j += (running || apRun || fogBurst) ? "true" : "false";
+   j += ",\"apActive\":"; j += ffLightApGate(millis()) ? "true" : "false";
++  // 无杆车型没有拨杆，但远光键 ×3 手势可用：页面据此放开「远光灯频闪」开关。
++  j += ",\"highStrobeSupported\":";
++  j += (activeTurnSignalVariant == TURN_SIGNAL_STALK ||
++        activeTurnSignalVariant == TURN_SIGNAL_STALKLESS) ? "true" : "false";
+   j += ",\"stalkSupported\":";
+   j += (activeTurnSignalVariant == TURN_SIGNAL_STALK) ? "true" : "false";
+   j += ",\"strobeRunning\":"; j += running ? "true" : "false";
