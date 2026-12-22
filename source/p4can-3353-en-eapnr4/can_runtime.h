@@ -378,6 +378,8 @@ static void p4CanDrainExtra() {
     preheatRuntimeIngestPhysical(frame.bus, frame.can_id, frame.can_dlc, frame.data);
     batteryRuntimeIngestPhysical(frame.bus, frame.can_id, frame.can_dlc, frame.data);
     const uint32_t fsdEpoch=canTxEpochSnapshot(), fsdMs=(uint32_t)millis();
+    tpmsObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
+    gearScrollObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     lightingObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     fsdSettingsObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     fsdSettingsExtra(frame,fsdEpoch,fsdMs);
@@ -520,6 +522,8 @@ static void canTaskNativeA(void* arg) {
         batteryRuntimeIngestPhysical(rxf.bus, rxf.can_id, rxf.can_dlc, rxf.data);
       }
       if((rxf.can_id&0xc0000000UL)==0){
+        tpmsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
+        gearScrollObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         lightingObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsExtra(rxf,countryRxEpoch,prefetchedRxMs[bi]);
@@ -730,6 +734,8 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr && f.identifier==0x331u) eapNrObserve331(p4CanBusB(),f);
       if(!f.extd && !f.rtr) sruObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) tpmsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) gearScrollObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) headlightStrobeObserveCan(f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.

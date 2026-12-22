@@ -5,7 +5,7 @@
 > 开启「封禁车辆」或「恢复 TLSSC」之后，车机不再频繁重启，也不用每次人工重启车机。
 > 基于 P4-CAN Universal **v3.35.3** 源码重编，附带前后灯爆闪（App 一键触发），兼容 **P4CAN Companion** App。
 
-[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr7--batt2--sru1-blue)](../../releases)
+[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr7--batt2--sru1--all-blue)](../../releases)
 [![Base](https://img.shields.io/badge/base-P4--CAN%20Universal%203.35.3-lightgrey)](https://github.com/06066060606060/P4can-universal-unlock)
 [![App](https://img.shields.io/badge/app-P4CAN%20Companion%203.60%2B-green)](https://github.com/Kaiser-DMr/p4can-companion)
 [![License](https://img.shields.io/badge/license-GPLv3-orange)](LICENSE)
@@ -48,16 +48,16 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 ## 下载
 
-### 推荐 P4：`eapnr7-batt2-sru1`（重启修复 + 无拨杆爆闪手势 + 电池电量 / 健康度 + 无限距离召唤）
+### 推荐 P4：`eapnr7-batt2-sru1-all`（重启修复 + 无拨杆爆闪 + 电池 + 无限距离召唤 + 完整 SmartShift / 胎压 / 芯片温度 / Wi-Fi 中继与电源 / 模块总开关 / 重启记录）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,593,056 | `dc1d3d49babf` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,591,312 | `f2395d36ce56` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,588,256 | `dfefb314595e` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,586,512 | `51adff193b85` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,615,680 | `d5bfd9550773` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,613,952 | `9d5977448269` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,610,880 | `f40fd0b7fe04` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,609,152 | `37395b3af97a` |
 
-上一版 `eapnr7-batt2`（重启修复 + 爆闪 + 电池，**不含**无限距离召唤）仍保留在 [`releases/fw-eapnr7`](../../releases/tag/fw-eapnr7)，回滚时用它。
+上一版 `eapnr7-batt2-sru1`（只有 SRU，无后续 6 项）与 `eapnr7-batt2` 仍保留在同目录，回滚时用。
 
 ### 仅回滚：`eapnr4-batt2`（**不含 eapnr5 重启修复**）
 
@@ -160,6 +160,21 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 
 详见 [`docs/无限距离召唤-sru.md`](docs/无限距离召唤-sru.md)。**未实车验证**，首次使用请驻车、全程看着车。
 
+### sru1-all 追加（当前推荐包包含）
+
+在 sru1 之上按 baicyber/P4can-No-Reboot 的接口补齐 6 项，App **3.88 (113)** 对应页面直接可用：
+
+| 功能 | 接口 | 说明 |
+|---|---|---|
+| 完整 SmartShift | `/api/smartshift/stats`、`/update` | 配置格式 v5：`brakeBypass`、`shiftLimit`、滚轮换挡（`scrollEnabled/scrollBrakeAuth/scrollLP..RN`，解码 `0x3C2` page1 的滚轮计数与按压）、`pressParkMode`（右滚轮单击/长按 0.6 s 挂 P）、V22 动态泊车阈值 `parkSideThresholdCm/parkRearDeltaCm` |
+| 胎压（只读） | `GET /api/feifan/gauge` | 解码 `0x31F` / `0x219`，四轮 bar/temp + 标定胎压 |
+| 芯片温度 | `GET /api/system/chip-temp` | ESP32-P4 内置温度传感器 |
+| Wi-Fi 中继 + 电源策略 | `/api/wifi/uplink`、`/api/wifi/power` | AP+STA+NAPT 中继；30 s 可撤销关射频、上电自动恢复、无人连接自动休眠 |
+| 模块总开关 | `/api/system/module-switch` | 停用后不发任何车控帧（需 P 档），诊断/只读照常 |
+| 重启记录 / 启动诊断 | `/api/system/reboot-record`、`/api/system/boot-diagnostics` | 启动计数、最近 8 次复位历史（NVS）、最近 3 分钟每秒 CAN/挡位采样（RAM，分页） |
+
+详见 [`docs/固件扩展-sru1-all.md`](docs/固件扩展-sru1-all.md)。**新增 6 项未实车验证；Wi-Fi 中继/电源仅编译通过（未在带 C6 的板子上跑过）。**
+
 ## 使用步骤
 
 1. 刷入与芯片匹配的包（P4 **v3.x** → `REV3`，**v1.x** → `REV1`，不确定先试 REV3）
@@ -203,7 +218,8 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 | `eapnr5`（仅源码） | ✓ 一键 | ✓✓ | 车端 `0x331` 只让位不结束窗口；静默 6 s 才恢复补发；窗口结束后有界重开（≤3 次） |
 | `eapnr6`（仅源码） | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆车型合成 0x249 帧爆闪 |
 | `eapnr7-batt2`（上一版） | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆合成帧 + 「连按远光 3 下开始 / 按住退出」+ 电池电量 / 健康度 |
-| **`eapnr7-batt2-sru1`（当前推荐）** | ✓ 一键 | ✓✓ | eapnr7 + 无限距离召唤：0x3DB 手机坐标改用 0x309 车坐标 + 10 Hz 心跳 |
+| `eapnr7-batt2-sru1` | ✓ 一键 | ✓✓ | eapnr7 + 无限距离召唤：0x3DB 手机坐标改用 0x309 车坐标 + 10 Hz 心跳 |
+| **`eapnr7-batt2-sru1-all`（当前推荐）** | ✓ 一键 | ✓✓ | sru1 + 完整 SmartShift（滚轮换挡/右滚轮挂 P/跳过刹车/多次换挡/V22 泊车阈值）+ 胎压 + 芯片温度 + Wi-Fi 中继/电源 + 模块总开关 + 重启记录 |
 
 本仓库固件基于 3.35.3，因此**不含** 3.35.6 / 3.35.8 的 Developer Test、网页语言切换、召唤版本、R79 驻车暂停等新功能。
 
@@ -235,7 +251,7 @@ arduino-cli compile \
 
 ```
 .
-├── firmware/          # P4 12 个 + T2CAN 2 个 OTA 包 + SHA256SUMS.txt
+├── firmware/          # P4 16 个 + T2CAN 2 个 OTA 包 + SHA256SUMS.txt
 ├── docs/
 │   ├── 电池电量与健康度.md         # 信号、异常处理、接口、验证
 │   ├── t2can-3.30.3-battery.patch  # T2CAN 相对上游的完整差异
@@ -243,13 +259,15 @@ arduino-cli compile \
 │   ├── 封禁重启修复-eapnr3.md      # 复查结论 / 规则 / 字段 / 判读
 │   ├── 封禁重启修复-eapnr2.md      # 上一版说明（历史）
 │   ├── 无限距离召唤-sru.md          # SRU 原理、行为、接口、判读
+│   ├── 固件扩展-sru1-all.md          # 完整 SmartShift / 胎压 / 温度 / Wi-Fi / 模块开关 / 重启记录
 │   └── 3.35.3-App爆闪固件.md       # 爆闪接口与 App 字段对照
 ├── source/
 │   ├── p4can-3353-zh-eapnr4/       # P4 中文源码 = eapnr7 + sru1（目录名沿用 eapnr4；summon_range_unlock.h）
 │   ├── p4can-3353-en-eapnr4/       # P4 英文源码 = eapnr7 + sru1（目录名沿用 eapnr4）
 │   └── t2can-3303-batt2/          # T2CAN 上游 3.30.3 + 电池
 ├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（30 项，含 eapnr5 让位 / 重开窗）
-├── tests/sru_host_test.cpp            # 无限距离召唤主机测试（45 项：位布局 / 改写 / 门限 / 心跳 / 自收帧）
+├── tests/sru_host_test.cpp            # 无限距离召唤主机测试（45 项）
+├── tests/extras_host_test.cpp         # 胎压解码 / SmartShift v5 配置 / 滚轮输入主机测试
 ├── NOTICE.md          # 上游与第三方声明
 └── LICENSE            # GPL v3.0
 ```
@@ -311,12 +329,24 @@ and valid; self-echoes of our own frames (same bytes, ≤250 ms) are dropped. Sw
 `GET /api/sru/stats`, `POST /api/sru/config?enabled=1|0`. Only on standard 3/Y wiring (CAN B = CHASSIS); YL reports
 `supported=false`. App 3.87+ exposes it under Features → Driving → Unlimited Summon. **Not validated on a car.**
 
+### sru1-all (included in the recommended build)
+
+On top of sru1, six baicyber-compatible additions (App 3.88+ pages work unchanged): full SmartShift config v5
+(`brakeBypass`, `shiftLimit`, scroll-wheel shifting from `0x3C2` page 1 ticks/press with `scrollEnabled/scrollBrakeAuth/scrollLP..RN`,
+`pressParkMode` click/hold → P, V22 park thresholds `parkSideThresholdCm/parkRearDeltaCm`, 50×20 ms P bursts);
+read-only tyre pressure (`/api/feifan/gauge`, decodes `0x31F` and `0x219`); ESP32-P4 chip temperature
+(`/api/system/chip-temp`); Wi-Fi relay AP+STA+NAPT and power policy (`/api/wifi/uplink`, `/api/wifi/power`, 30 s
+cancellable radio-off, restore on power-up, sleep when nobody connects); module switch (`/api/system/module-switch`,
+no vehicle-control TX when disabled, Park required); reboot record / boot diagnostics (`/api/system/reboot-record`,
+`/api/system/boot-diagnostics`). **New six items not validated on a car; Wi-Fi relay/power only compile-tested (no C6 board).**
+See [`docs/固件扩展-sru1-all.md`](docs/固件扩展-sru1-all.md).
+
 **`eapnr4-batt2` does not include these changes — keep it for rollback only.** None of this has been validated on a car over a long period; only host tests pass so far.
 
 ### Quick start
 
 1. Flash the matching package — P4 **v3.x** → `REV3`, **v1.x** → `REV1`.
-2. Check `fwVersion` is `v3.35.3-strobe1-eapnr7-batt2-sru1[-zh]`.
+2. Check `fwVersion` is `v3.35.3-strobe1-eapnr7-batt2-sru1-all[-zh]`.
 3. Enable TLSSC restore in the app or the web UI (Settings → Service Mode).
 4. Drive normally. After the first stock `0x331` the cache is built; every later wake-up replays automatically. No P4 reboot needed.
 
@@ -335,7 +365,8 @@ and valid; self-echoes of our own frames (same bytes, ≤250 ms) are dropped. Sw
 | `eapnr5` (source only) | ✓ | ✓✓ | yield instead of ending on stock 0x331; resume after 6 s quiet; bounded re-arm (≤3) |
 | `eapnr6` (source only) | ✓ | ✓✓ | eapnr5 + synthetic 0x249 frames for stalkless strobe |
 | `eapnr7-batt2` (previous) | ✓ | ✓✓ | eapnr5 + synthetic frames + triple high-beam press to start / hold to stop + battery SOC / SOH |
-| **`eapnr7-batt2-sru1` (recommended)** | ✓ | ✓✓ | eapnr7 + Unlimited Summon: rewrite 0x3DB phone position from 0x309 + 10 Hz heartbeat |
+| `eapnr7-batt2-sru1` | ✓ | ✓✓ | eapnr7 + Unlimited Summon: rewrite 0x3DB phone position from 0x309 + 10 Hz heartbeat |
+| **`eapnr7-batt2-sru1-all` (recommended)** | ✓ | ✓✓ | sru1 + full SmartShift (scroll shift, press→P, brake bypass, multi-shift, V22 park thresholds) + TPMS + chip temp + Wi-Fi relay/power + module switch + reboot record |
 
 ### Flashing notes
 

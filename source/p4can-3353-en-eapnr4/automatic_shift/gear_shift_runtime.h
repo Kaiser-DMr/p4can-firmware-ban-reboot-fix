@@ -1,6 +1,7 @@
 #pragma once
 #include "gear_shift_pure.h"
 #include "gear_hint_display_runtime.h"
+#include "gear_shift_scroll.h"
 // Application provides the native three-controller CAN transport.
 
 // Order: TX barrier -> observer mux -> execution mux, also used during recovery.
@@ -26,8 +27,14 @@ static gearhintv12live::BrakeSteeringTracker gearShiftBrakeSteeringTracker;
 static gearhintv12live::RadarSteeringTracker gearShiftRadarSteeringTracker;
 static gearhintv12live::PrearmResult gearShiftLastPrearm;
 static uint32_t gearShiftLastPrearmMs = 0;
+// 扩展（brakeBypass / shiftLimit != 1 / 滚轮 / 按 P）用的合成 epoch：
+// 0 = 走真实 BrakeEpochTracker；>0 = 本次换挡用合成 epoch（新 epoch 的那一 tick 带边沿）。
+static uint32_t gearShiftSynthEpoch = 0;
+static bool gearShiftSynthWasOn = false;
+static bool gearShiftSynthEdge = false;
+static uint8_t gearShiftSynthShifts = 0;
 
-static inline void gearShiftSerializeConfig(const gearshift::Config &c, uint8_t out[22]) {
+static inline void gearShiftSerializeConfig(const gearshift::Config &c, uint8_t out[36]) {
   gearshift::serializeConfig(c, out);
 }
 static inline bool gearShiftDeserializeConfig(const uint8_t *in, size_t length, gearshift::Config &c) {
@@ -38,9 +45,10 @@ static inline void gearShiftConfigLoad() {
   Preferences prefs;
   const bool opened = prefs.begin("features", true);
   const bool present = opened && prefs.isKey("autoShiftCfg");
-  uint8_t bytes[22] = {};
+  uint8_t bytes[36] = {};
   const size_t length = opened && present ? prefs.getBytesLength("autoShiftCfg") : 0;
-  const bool read = present && (length == 16 || length == 18 || length == 20 || length == 22) &&
+  const bool read = present && (length == 16 || length == 18 || length == 20 || length == 22 ||
+                                length == 26 || length == 28 || length == 36) &&
       prefs.getBytes("autoShiftCfg", bytes, sizeof(bytes)) == length;
   gearShiftConfigReadOk = opened && (!present || (read && gearShiftDeserializeConfig(bytes, length, loaded)));
   prefs.end();
@@ -53,9 +61,9 @@ static inline void gearShiftConfigLoad() {
 static inline bool gearShiftConfigSave(const gearshift::Config &candidate) {
   if (!gearshift::configValid(candidate)) return false;
   GearShiftBarrierGuard barrier(pdMS_TO_TICKS(100));if(!barrier.held)return false;
-  uint8_t bytes[22];
+  uint8_t bytes[36];
   gearShiftSerializeConfig(candidate, bytes);
-  uint8_t expected[22];memcpy(expected,bytes,sizeof(bytes));
+  uint8_t expected[36];memcpy(expected,bytes,sizeof(bytes));
   Preferences prefs;
   if (!prefs.begin("features", false)) return false;
   const size_t written = prefs.putBytes("autoShiftCfg", bytes, sizeof(bytes));
@@ -66,13 +74,17 @@ static inline bool gearShiftConfigSave(const gearshift::Config &candidate) {
   if (!ok) return false;
   gearShiftConfigReadOk = true;
   portENTER_CRITICAL(&gearShiftMux);
-  uint8_t previous[22];
+  uint8_t previous[36];
   gearShiftSerializeConfig(gearShiftConfig, previous);
   if (memcmp(previous, bytes, sizeof(bytes)) != 0) {
     gearShiftPrearmTracker.reset();
     gearShiftBrakeSteeringTracker.reset();
     gearShiftRadarSteeringTracker.reset();
     gearShiftLastPrearm = {};
+    gearShiftSynthEpoch = 0;
+    gearShiftSynthWasOn = false;
+    gearShiftSynthEdge = false;
+    gearShiftSynthShifts = 0;
   }
   gearShiftConfig = candidate;
   // Do not clear ExecutionEngine here: disable/re-enable must not bypass the
@@ -95,6 +107,7 @@ static inline gearshift::SafetyInputs gearShiftSafetyFromInputs(
   out.gear = in.gear;
   out.driverBrake = in.driverBrake;
   out.brakeApply = in.brakeApply;
+  out.brakeLamp = in.brakeLamp;
   out.accelerator = in.accelRaw;
   out.speedCentiKph = in.speedCentiKph;
   const auto &speed = in.tracks[gearhintv12live::Speed];
@@ -168,6 +181,8 @@ static inline gearshift::Decision gearShiftDecisionSnapshot(
   liveCfg.cooldownMs=cfg.cooldownMs; liveCfg.pConfirmDeg=cfg.parkConfirmDeg;
   liveCfg.drConfirmDeg=cfg.driveReverseConfirmDeg; liveCfg.obstacleDeg=cfg.obstacleConfirmDeg;
   liveCfg.obstacleThresholdCm=cfg.obstacleThresholdCm;
+  liveCfg.parkSideThresholdCm=cfg.parkSideThresholdCm;
+  liveCfg.parkRearDeltaCm=cfg.parkRearDeltaCm;
   // The 2021 Model Y field observation maps negative relative motion to left.
   // Juniper has not been calibrated, so its P selector remains display-only.
   liveCfg.parkSteeringCalibrated=activeVehicleProfile==VEHICLE_MODEL_Y_LEGACY;
@@ -237,11 +252,53 @@ static inline void gearShiftServiceTick() {
       liveInputs, prearm);
   gearShiftLastPrearmMs = now;
   if(prearm.speedCut) nextServiceMs = now + 100;
-  const bool brakePressed = safety.driverBrake == 2;
-  safety.brakeEdge = gearShiftBrakeEpochTracker.update(
-      brakePressed, safety.driverBrake == 1 || safety.driverBrake == 2);
+  const bool realBrakePressed = safety.driverBrake == 2;
+  const bool realBrakeValid = safety.driverBrake == 1 || safety.driverBrake == 2;
+  safety.brakeEdge = gearShiftBrakeEpochTracker.update(realBrakePressed, realBrakeValid);
   safety.brakeEpoch = gearShiftBrakeEpochTracker.epoch();
-  safety.brakeEpochValid = gearShiftBrakeEpochTracker.armed(brakePressed);
+  safety.brakeEpochValid = gearShiftBrakeEpochTracker.armed(realBrakePressed);
+  const bool realBrakeEdge = safety.brakeEdge;
+
+  // ── 扩展：brakeBypass（跳过刹车确认）/ shiftLimit != 1（一脚刹车多次）──
+  // 两者都需要在同一次（或没有）物理刹车里换多次，靠合成 epoch 给引擎/tracker 一个新边沿。
+  const bool bypassBrake = cfg.brakeBypass;
+  const bool extendedEpoch = bypassBrake || cfg.shiftLimit != 1u;
+  bool useSynthEpoch = false;
+  if (extendedEpoch) {
+    if (bypassBrake) {
+      // 合成「踩着刹车」：按车型补齐 driverBrake / brakeApply，其余安全门照旧
+      if (safety.driverBrake != 2) safety.driverBrake = 2;
+      if (safety.brakeApply != 1) safety.brakeApply = 1;
+    }
+    const uint8_t engSt = (uint8_t)gearShiftEngine.state.state;
+    const bool engDone = engSt == (uint8_t)gearshift::ExecutionState::Confirmed ||
+                         engSt == (uint8_t)gearshift::ExecutionState::Failed;
+    const uint32_t cdMs = cfg.cooldownMs;
+    const bool coolingDone = engDone && gearShiftEngine.state.lastAttemptMs &&
+        (uint32_t)(now - gearShiftEngine.state.lastAttemptMs) >= cdMs;
+    const bool limitReached = cfg.shiftLimit != 0u && gearShiftSynthShifts >= cfg.shiftLimit;
+    if (!bypassBrake && !realBrakePressed) {
+      useSynthEpoch = false;                       // 没踩真刹车 → 回到真实（未授权）状态
+      gearShiftSynthEpoch = 0;
+      gearShiftSynthShifts = 0;
+    } else {
+      bool newEpoch = false;
+      if (!gearShiftSynthWasOn || gearShiftSynthEpoch == 0) newEpoch = true;   // 首次进入
+      else if (realBrakeEdge) newEpoch = true;                                  // 新的物理刹车
+      else if (coolingDone && !limitReached) newEpoch = true;                   // 上一把完成、冷却结束、额度未满
+      if (newEpoch) {
+        gearShiftSynthEpoch = ++gearScrollEpochSerial;
+        gearShiftSynthEdge = true;
+        gearShiftSynthShifts = 0;
+      }
+      useSynthEpoch = true;
+      safety.brakeEpoch = gearShiftSynthEpoch;
+      safety.brakeEpochValid = true;
+      safety.brakeEdge = gearShiftSynthEdge;
+      gearShiftSynthEdge = false;
+    }
+  }
+  gearShiftSynthWasOn = extendedEpoch;
   // D/R radar steering confirmation is brake-first. A ready radar candidate
   // on the edge locks radar priority; relative wheel motion then executes.
   bool radarPriority=false;
@@ -253,6 +310,8 @@ static inline void gearShiftServiceTick() {
     liveCfg.cooldownMs=cfg.cooldownMs; liveCfg.pConfirmDeg=cfg.parkConfirmDeg;
     liveCfg.drConfirmDeg=cfg.driveReverseConfirmDeg; liveCfg.obstacleDeg=cfg.obstacleConfirmDeg;
     liveCfg.obstacleThresholdCm=cfg.obstacleThresholdCm;
+  liveCfg.parkSideThresholdCm=cfg.parkSideThresholdCm;
+  liveCfg.parkRearDeltaCm=cfg.parkRearDeltaCm;
     auto radar=gearShiftRadarSteeringTracker.update(liveInputs,now,liveCfg,
         safety.brakeEpoch,safety.brakeEdge,safety.brakeEpochValid,
         prearm.ready&&prearm.source==gearhintv12live::CandidateSource::Radar,
@@ -283,6 +342,8 @@ static inline void gearShiftServiceTick() {
       liveCfg.cooldownMs=cfg.cooldownMs; liveCfg.pConfirmDeg=cfg.parkConfirmDeg;
       liveCfg.drConfirmDeg=cfg.driveReverseConfirmDeg; liveCfg.obstacleDeg=cfg.obstacleConfirmDeg;
       liveCfg.obstacleThresholdCm=cfg.obstacleThresholdCm;
+  liveCfg.parkSideThresholdCm=cfg.parkSideThresholdCm;
+  liveCfg.parkRearDeltaCm=cfg.parkRearDeltaCm;
       auto manual=gearShiftBrakeSteeringTracker.update(liveInputs,now,liveCfg,
           safety.brakeEpoch,safety.brakeEdge,safety.brakeEpochValid);
       prearm=manual;
@@ -295,8 +356,32 @@ static inline void gearShiftServiceTick() {
       }
     }
   }
+  // ── 扩展：滚轮换挡 / 右滚轮按压挂 P（自带刹车条件：踩着刹车，或 scrollBrakeAuth 锁存）──
+  const char *scrollSource = "";
+  const uint8_t scrollTarget = gearScrollConsume(cfg, safety, realBrakePressed, realBrakeValid, now, &scrollSource);
+  if (scrollTarget != 0 && profileAvailable && !prearm.speedCut) {
+    decision.valid = true;
+    decision.target = (gearshift::Target)scrollTarget;
+    decision.source = scrollSource;
+    decision.authorizeDuringBrakeHold = true;
+    // 合成刹车与新 epoch：引擎的 safetyDeny 仍会检查挡位/车速/门/安全带/模板等非刹车门
+    if (safety.driverBrake != 2) safety.driverBrake = 2;
+    if (safety.brakeApply != 1) safety.brakeApply = 1;
+    gearShiftSynthEpoch = ++gearScrollEpochSerial;
+    gearShiftSynthShifts = 0;
+    safety.brakeEpoch = gearShiftSynthEpoch;
+    safety.brakeEdge = true;
+    safety.brakeEpochValid = true;
+    useSynthEpoch = true;
+    gearShiftSynthEdge = false;
+  }
+  const uint8_t prevExecState = (uint8_t)gearShiftEngine.state.state;
   action = gearShiftEngine.service(now, profileAvailable, safety, cfg,
                                    decision, templates);
+  // 合成 epoch 里真正发起了一次新换挡才计数（WaitConfirm 期间的走位重发不算）
+  if (action.send && useSynthEpoch && prevExecState != (uint8_t)gearshift::ExecutionState::WaitConfirm) {
+    if (gearShiftSynthShifts < 0xFFu) gearShiftSynthShifts++;
+  }
   gearShiftLastPrearm = prearm;
   engineState = gearShiftEngine.state;
   gearShiftLastDeny = action.reason;
@@ -332,7 +417,7 @@ static inline void gearShiftServiceTick() {
 // Caller owns the TX barrier during a recovery epoch transition.
 static void gearShiftInvalidateInputs(){
  for(uint8_t bus=0;bus<3;bus++)gearHintDisplayInvalidateBus(bus);
- portENTER_CRITICAL(&gearShiftMux);gearShiftPrearmTracker.reset();gearShiftBrakeSteeringTracker.reset();gearShiftRadarSteeringTracker.reset();gearShiftLastPrearm={};portEXIT_CRITICAL(&gearShiftMux);
+ portENTER_CRITICAL(&gearShiftMux);gearShiftPrearmTracker.reset();gearShiftBrakeSteeringTracker.reset();gearShiftRadarSteeringTracker.reset();gearShiftLastPrearm={};gearShiftSynthEpoch=0;gearShiftSynthWasOn=false;gearShiftSynthEdge=false;gearShiftSynthShifts=0;portEXIT_CRITICAL(&gearShiftMux);
  // Preserve the brake epoch / consumed-action state: recovery cannot create a new press.
 }
 static void gearShiftTask(void*){for(;;){gearShiftServiceTick();vTaskDelay(pdMS_TO_TICKS(10));}}

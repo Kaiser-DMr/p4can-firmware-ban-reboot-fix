@@ -80,7 +80,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.35.3-strobe1-eapnr7-batt2-sru1-zh"
+#define FW_VERSION "v3.35.3-strobe1-eapnr7-batt2-sru1-all-zh"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -94,7 +94,12 @@
 #include "vehicle_logic.h"
 #include "eap_norestart.h"
 #include "summon_range_unlock.h"
+#include "board_temp.h"
+#include "tpms.h"
+#include "wifi_ext.h"
 #include "automatic_shift/gear_shift_runtime.h"
+#include "module_switch.h"
+#include "reboot_record.h"
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "battery_runtime.h"
@@ -234,6 +239,10 @@ void setup() {
   serviceSettingsLoad();
   eapNrLoad();
   sruLoad();
+  moduleSwitchLoad();
+  rebootRecordBoot();
+  wifiExtLoadPolicy();
+  boardTempInit();
   lightingSettingsLoad();
   continuousApControlLoad();
   nagCfgLoad();
@@ -374,5 +383,7 @@ void loop() {
   }
 #endif
   eapNrService();
+  rebootRecordService();
+  wifiExtTick();
   vTaskDelay(pdMS_TO_TICKS(1000));
 }

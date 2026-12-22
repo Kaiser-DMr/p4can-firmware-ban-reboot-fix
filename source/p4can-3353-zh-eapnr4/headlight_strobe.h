@@ -174,6 +174,7 @@ static bool headlightStrobeTemplate(uint8_t &counter, uint8_t stock[4], bool &sy
 // 用最新真实 0x249 模板发一帧；高灯 nibble 单独覆盖，转向/其它位保持模板值。
 // 无拨杆车型没有模板时改用合成基帧（见上）。
 static bool headlightStrobeSend(uint8_t beam) {
+  if (moduleControlDisabled) return false;   // 模块总开关停用车控
   uint8_t counter = 0;
   uint8_t stock[4] = {0};
   bool synthetic = false;

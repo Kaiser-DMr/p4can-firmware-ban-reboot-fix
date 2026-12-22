@@ -60,6 +60,7 @@ static String gearShiftStatusToJson() {
   j.string("brakeRule", (activeVehicleProfile==VEHICLE_MODEL_Y_JUNIPER)
       ? "MODEL_Y_JUNIPER_DRIVER_STATE_2" : "DRIVER_STATE_2_AND_APPLY_1");
   j.boolean("protocolVerified",false); j.boolean("vehicleBehaviorVerified",false);
+  j.string("configuredProtocol",gearshift::protocolName(cfg.protocol));
   j.string("protocol",gearshift::protocolName(cfg.protocol));
   j.string("source",decision.valid?decision.source:""); j.string("target",gearshift::targetName(decision.target));
   j.string("reason",gearshift::denyName(deny)); j.string("state",gearshift::executionStateName(engine.state));
@@ -73,6 +74,11 @@ static String gearShiftStatusToJson() {
   j.u32("cooldownMs",cfg.cooldownMs); j.u32("parkConfirmDeg",cfg.parkConfirmDeg);
   j.u32("driveReverseConfirmDeg",cfg.driveReverseConfirmDeg); j.u32("obstacleConfirmDeg",cfg.obstacleConfirmDeg);
   j.u32("obstacleThresholdCm",cfg.obstacleThresholdCm);
+  j.u32("parkSideThresholdCm",cfg.parkSideThresholdCm); j.u32("parkRearDeltaCm",cfg.parkRearDeltaCm);
+  j.boolean("brakeBypass",cfg.brakeBypass); j.u32("shiftLimit",cfg.shiftLimit);
+  j.boolean("scrollEnabled",cfg.scrollEnabled); j.boolean("scrollBrakeAuth",cfg.scrollBrakeAuth);
+  j.u32("scrollLP",cfg.scrollLP); j.u32("scrollLN",cfg.scrollLN); j.u32("scrollRP",cfg.scrollRP); j.u32("scrollRN",cfg.scrollRN);
+  j.u32("pressParkMode",cfg.pressParkMode);
   j.endObject();
   j.beginObject("prearm");
   j.boolean("ready",prearm.ready); j.boolean("speedCut",prearm.speedCut);
@@ -97,7 +103,7 @@ static String gearShiftStatusToJson() {
   j.endObject();
   j.beginObject("safety");
   j.i32("gearRaw",safety.gear); j.i32("driverBrakeRaw",safety.driverBrake);
-  j.i32("brakeApplyRaw",safety.brakeApply); j.i32("acceleratorRaw",safety.accelerator);
+  j.i32("brakeApplyRaw",safety.brakeApply); j.i32("brakeLampRaw",safety.brakeLamp); j.i32("acceleratorRaw",safety.accelerator);
   j.i32("speedCentiKph",safety.speedCentiKph); j.boolean("speedValid",safety.speedValid);
   j.u32("brakeEpoch",safety.brakeEpoch); j.boolean("brakeEpochValid",safety.brakeEpochValid);
   j.boolean("brakeEdge",safety.brakeEdge);
@@ -111,6 +117,25 @@ static String gearShiftStatusToJson() {
   if(engine.sentMs) j.u32("sentAgeMs",now-engine.sentMs); else j.raw("sentAgeMs","null");
   j.u32("lastCanId",engine.lastCanId); j.u32("lastDlc",engine.lastDlc);
   j.string("lastData",gearShiftHex(engine.lastData,engine.lastDlc)); j.endObject();
+  {
+    // 滚轮 / 按 P 输入状态（0x3C2 page 1）；gearShiftTask 更新，这里整块拷贝。
+    GearScrollRuntime sc;
+    portENTER_CRITICAL(&gearScrollMux);
+    sc = gearScrollState;
+    portEXIT_CRITICAL(&gearScrollMux);
+    j.beginObject("scroll");
+    j.i32("leftTicks",sc.leftTicks); j.i32("rightTicks",sc.rightTicks);
+    j.boolean("authorized",sc.authorized);
+    j.string("lastAction",sc.lastAction);
+    j.boolean("pressSeen",sc.pressSeen); j.boolean("pressed",sc.pressed);
+    if(sc.pressed) j.u32("pressAgeMs",(uint32_t)(now-sc.pressDownMs)); else j.u32("pressAgeMs",0);
+    j.endObject();
+  }
+  j.beginObject("radar");
+  j.boolean("frontValid",prearm.radarAvailable);
+  j.boolean("rearValid",prearm.radarAvailable);
+  j.i32("frontMinCm",-1); j.i32("rearMinCm",-1);
+  j.endObject();
   j.finish(); return out;
 }
 static void httpGearShiftStatus() {
@@ -135,10 +160,19 @@ static void httpGearShiftConfig() {
   }
   struct Numeric { const char *name; uint32_t lo,hi; uint32_t *value; };
   uint32_t speed=next.speedBus,belt=next.requireSeatbelt?1:0,steer=next.requireSteering?1:0,steerFallback=next.steeringFallback?1:0,parkSteer=next.parkSteeringFallback?1:0;
+  uint32_t bypass=next.brakeBypass?1:0,shiftLimit=next.shiftLimit,scrollEn=next.scrollEnabled?1:0,scrollAuth=next.scrollBrakeAuth?1:0;
+  uint32_t sLP=next.scrollLP,sLN=next.scrollLN,sRP=next.scrollRP,sRN=next.scrollRN,pressPark=next.pressParkMode;
+  uint32_t parkSide=next.parkSideThresholdCm,parkRear=next.parkRearDeltaCm;
   uint32_t maxKph=next.maxSpeedKph,hardCut=next.hardCutSpeedKph,cooldown=next.cooldownMs,pDeg=next.parkConfirmDeg,
       drDeg=next.driveReverseConfirmDeg,obstacle=next.obstacleConfirmDeg,obstacleCm=next.obstacleThresholdCm;
   Numeric fields[]={{"speedBus",0,2,&speed},{"requireSeatbelt",0,1,&belt},
-      {"requireSteering",0,1,&steer},{"steeringFallback",0,1,&steerFallback},{"parkSteeringFallback",0,1,&parkSteer},{"maxKph",0,8,&maxKph},{"hardCutKph",1,30,&hardCut},{"cooldownMs",0,10000,&cooldown},
+      {"requireSteering",0,1,&steer},{"steeringFallback",0,1,&steerFallback},{"parkSteeringFallback",0,1,&parkSteer},
+      {"brakeBypass",0,1,&bypass},{"shiftLimit",0,255,&shiftLimit},
+      {"scrollEnabled",0,1,&scrollEn},{"scrollBrakeAuth",0,1,&scrollAuth},
+      {"scrollLP",0,4,&sLP},{"scrollLN",0,4,&sLN},{"scrollRP",0,4,&sRP},{"scrollRN",0,4,&sRN},
+      {"pressParkMode",0,2,&pressPark},
+      {"parkSideThresholdCm",10,200,&parkSide},{"parkRearDeltaCm",50,450,&parkRear},
+      {"maxKph",0,8,&maxKph},{"hardCutKph",1,30,&hardCut},{"cooldownMs",0,10000,&cooldown},
       {"pDeg",1,720,&pDeg},{"drDeg",1,720,&drDeg},{"obstacleDeg",1,720,&obstacle},
       {"obstacleCm",1,499,&obstacleCm}};
   for(auto &field:fields) if(server.hasArg(field.name)) {
@@ -153,6 +187,12 @@ static void httpGearShiftConfig() {
   next.cooldownMs=static_cast<uint16_t>(cooldown); next.parkConfirmDeg=static_cast<uint16_t>(pDeg);
   next.driveReverseConfirmDeg=static_cast<uint16_t>(drDeg); next.obstacleConfirmDeg=static_cast<uint16_t>(obstacle);
   next.obstacleThresholdCm=static_cast<uint16_t>(obstacleCm);
+  next.brakeBypass=bypass!=0; next.shiftLimit=static_cast<uint8_t>(shiftLimit);
+  next.scrollEnabled=scrollEn!=0; next.scrollBrakeAuth=scrollAuth!=0;
+  next.scrollLP=static_cast<uint8_t>(sLP); next.scrollLN=static_cast<uint8_t>(sLN);
+  next.scrollRP=static_cast<uint8_t>(sRP); next.scrollRN=static_cast<uint8_t>(sRN);
+  next.pressParkMode=static_cast<uint8_t>(pressPark);
+  next.parkSideThresholdCm=static_cast<uint16_t>(parkSide); next.parkRearDeltaCm=static_cast<uint16_t>(parkRear);
   if(!gearshift::configValid(next)) {server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid configuration\"}");return;}
   const bool profileSupported=!vehicleProfileSetupMode && !vehicleProfileNvsError &&
       activeCanAIsBody() && activeCanBIsChassis();

@@ -25,6 +25,8 @@
 
 // These identities are physical and never change with the vehicle profile.
 enum P4CanBus : uint8_t { P4_BODY = 0, P4_CHASSIS = 1, P4_PARTY = 2, P4_CAN_COUNT = 3 };
+// 模块总开关（module_switch.h）：true = 已停用车控，所有发帧路径一律拒绝（诊断/只读不受影响）。
+static volatile bool moduleControlDisabled = false;
 static int p4CanTxPins[] = {CAN_BODY_TX, CAN_CHASSIS_TX, CAN_PARTY_TX};
 static int p4CanRxPins[] = {CAN_BODY_RX, CAN_CHASSIS_RX, CAN_PARTY_RX};
 static bool p4CanGpioValid = true;
@@ -238,6 +240,7 @@ static esp_err_t p4CanReadFrameA(CanFrame *out) { return p4CanReadFrame(p4CanBus
 static esp_err_t p4CanSendFrame(const CanFrame *in, uint8_t source = 0u) {
   (void)source;
   if (!in || in->can_dlc > 8 || (in->can_id & 0x20000000UL)) return ESP_ERR_INVALID_ARG;
+  if (moduleControlDisabled) return ESP_ERR_INVALID_STATE;   // 模块总开关：停用车控
   const uint8_t bus = in->bus == 0xff ? p4CanBusA() : in->bus;
   if (bus >= P4_CAN_COUNT || !p4CanHandles[bus] || !p4CanAllRunning()) {
     if (in->can_id == 0x3FDu && in->can_dlc == 8u) {

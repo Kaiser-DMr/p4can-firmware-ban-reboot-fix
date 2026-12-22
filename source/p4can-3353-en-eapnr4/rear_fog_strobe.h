@@ -85,7 +85,7 @@ static uint32_t rearFogStrobeRemainingMs() {
 
 // 在对应总线上发送一帧：镜像 src，把后雾灯位改成 on。
 static void rearFogStrobeSend(uint8_t bus, const uint8_t *src, uint8_t dlc, bool on) {
-  if (dlc < 8) return;
+  if (dlc < 8 || moduleControlDisabled) return;   // 模块总开关停用车控
   uint8_t out[8];
   memcpy(out, src, 8);
   rearFogWriteBit(out, on);

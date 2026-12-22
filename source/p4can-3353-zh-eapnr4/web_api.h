@@ -2270,6 +2270,10 @@ static bool wifiApActivate(const String &requestedSsid, const String &requestedP
 // Called from setup before the web/BLE/USB writer tasks are launched. These
 // boot messages therefore cannot interleave with the USB CAN capture protocol.
 static void wifiApBootStart() {
+  if (wifiExtBootShouldStayOff()) {
+    Serial.println("[P4-CAN WiFi] radio kept OFF by Wi-Fi power policy (bootOn=0)");
+    return;
+  }
   Serial.println("[P4-CAN WiFi] Starting ESP-Hosted C6...");
   bool ready = p4NetworkBeginWifi();
   if (ready) {
@@ -7038,9 +7042,266 @@ static void httpSruConfig() {
   server.send(200, "application/json", sruJson());
 }
 
+
+// ==== 芯片温度（ESP32-P4 内置传感器）====
+static void httpChipTemp() {
+  float c = 0.0f;
+  const bool seen = boardTempRead(&c);
+  String out; out.reserve(90);
+  JsonWriterArduino jw(out);
+  jw.boolean("ok", true);
+  jw.boolean("seen", seen);
+  if (seen) {
+    const int32_t scaled = (int32_t)(c * 10.0f + (c >= 0.0f ? 0.5f : -0.5f));
+    jw.fixed("chipTempC", scaled, 1);
+  } else {
+    jw.raw("chipTempC", "null");
+  }
+  jw.finish();
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
+// ==== 胎压（0x31F / 0x219 只读解码，对齐 baicyber 的 /api/feifan/gauge）====
+static void httpFeifanGauge() {
+  const uint32_t now = (uint32_t)millis();
+  TpmsSnapshot s;
+  tpmsSnapshot(now, s);
+  String out;
+  out.reserve(1100);
+  out += "{\"ok\":true,\"tpms\":[";
+  for (uint8_t i = 0; i < 4u; ++i) {
+    if (i) out += ',';
+    const TpmsWheelState &w = s.wheels[i];
+    if (!w.valid) { out += "{}"; continue; }
+    char buf[120];
+    if (w.tempC > -999) {
+      snprintf(buf, sizeof(buf), "{\"bar\":%.2f,\"temp\":%d,\"ageMs\":%lu,\"src\":\"%s\"}",
+               (double)w.bar, (int)w.tempC, (unsigned long)(uint32_t)(now - w.ms),
+               w.from219 ? "0x219" : "0x31F");
+    } else {
+      snprintf(buf, sizeof(buf), "{\"bar\":%.2f,\"ageMs\":%lu,\"src\":\"%s\"}",
+               (double)w.bar, (unsigned long)(uint32_t)(now - w.ms),
+               w.from219 ? "0x219" : "0x31F");
+    }
+    out += buf;
+  }
+  out += ']';
+  if (s.have31f || s.have219) {
+    const bool latest31f = s.have31f && (!s.have219 || s.last31fMs >= s.last219Ms);
+    const uint32_t latestMs = latest31f ? s.last31fMs : s.last219Ms;
+    char buf[96];
+    snprintf(buf, sizeof(buf), ",\"src\":\"%s\",\"ageMs\":%lu", latest31f ? "0x31F" : "0x219",
+             (unsigned long)(uint32_t)(now - latestMs));
+    out += buf;
+  }
+  {
+    char buf[96];
+    snprintf(buf, sizeof(buf), ",\"counts\":{\"31f\":%lu,\"219\":%lu}", (unsigned long)s.rx31f, (unsigned long)s.rx219);
+    out += buf;
+  }
+  out += ",\"spec\":{";
+  if (s.specValid) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "\"front\":%.2f,\"rear\":%.2f", (double)s.specFront, (double)s.specRear);
+    out += buf;
+  }
+  out += '}';
+  // 原始帧（诊断用）
+  auto hexAppend = [](String &dst, const uint8_t *d, uint8_t n) {
+    static const char kHex[] = "0123456789ABCDEF";
+    for (uint8_t i = 0; i < n; ++i) { dst += kHex[d[i] >> 4]; dst += kHex[d[i] & 0x0F]; }
+  };
+  out += ",\"raw31f\":\"";
+  if (s.have31f) hexAppend(out, s.raw31f, 8);
+  out += "\",\"raw219\":\"";
+  if (s.have219) hexAppend(out, s.raw219, 8);
+  out += "\",\"raw219m\":[";
+  for (uint8_t pg = 0; pg < 5u; ++pg) {
+    if (pg) out += ',';
+    if (s.raw219PageSeen[pg]) { out += '"'; hexAppend(out, s.raw219Pages[pg], 7); out += '"'; }
+    else out += "null";
+  }
+  out += "]}";
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
+// ==== 模块总开关 ====
+static String moduleSwitchJson() {
+  String s; s.reserve(96);
+  JsonWriterArduino jw(s);
+  jw.boolean("ok", true);
+  jw.boolean("enabled", moduleControlEnabled);
+  jw.boolean("parked", moduleSwitchIsParked());
+  jw.finish();
+  return s;
+}
+static void httpModuleSwitch() {
+  if (server.method() == HTTP_POST) {
+    if (!server.hasArg("enabled")) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing-enabled\"}"); return;
+    }
+    const String v = server.arg("enabled");
+    if (v != "0" && v != "1") {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-enabled\"}"); return;
+    }
+    const bool on = (v == "1");
+    const char *err = nullptr;
+    if (!moduleSwitchSet(on, &err)) {
+      String body = "{\"ok\":false,\"error\":\"";
+      body += err ? err : "failed";
+      body += "\"}";
+      server.send(on ? 500 : 409, "application/json", body);
+      return;
+    }
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", moduleSwitchJson());
+}
+
+// ==== 重启记录 / 启动诊断 ====
+static String bootDiagJson() {
+  RebootRecordMeta meta;
+  rebootRecordMetaSnapshot(meta);
+  String s; s.reserve(96);
+  JsonWriterArduino jw(s);
+  jw.boolean("ok", true);
+  jw.boolean("enabled", meta.diagEnabled);
+  jw.u32("samples", meta.sampleCount);
+  jw.finish();
+  return s;
+}
+static void httpBootDiagnostics() {
+  if (server.method() == HTTP_POST) {
+    if (!server.hasArg("enabled")) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing-enabled\"}"); return;
+    }
+    const String v = server.arg("enabled");
+    if (v != "0" && v != "1") {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-enabled\"}"); return;
+    }
+    if (!rebootRecordSetDiag(v == "1")) {
+      server.send(503, "application/json", "{\"ok\":false,\"error\":\"nvs-write-failed\"}"); return;
+    }
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", bootDiagJson());
+}
+
+static void httpRebootRecord() {
+  RebootRecordMeta meta;
+  rebootRecordMetaSnapshot(meta);
+  uint32_t before = 0;
+  if (server.hasArg("before")) before = (uint32_t)strtoul(server.arg("before").c_str(), nullptr, 10);
+  static RebootSample page[RR_PAGE_SIZE];
+  bool more = false;
+  uint32_t nextBefore = 0;
+  const uint16_t n = rebootRecordPage(before, page, RR_PAGE_SIZE, more, nextBefore);
+  String out;
+  out.reserve(1400 + (size_t)n * 230 + (size_t)meta.historyCount * 72);
+  out += "{\"ok\":true,\"bootCount\":";
+  out += (unsigned long)meta.bootCount;
+  out += ",\"system\":{\"lastResetReasonName\":\"";
+  out += meta.lastResetName;
+  out += "\",\"resetHistory\":[";
+  for (uint8_t i = 0; i < meta.historyCount; ++i) {
+    if (i) out += ',';
+    char buf[96];
+    snprintf(buf, sizeof(buf), "{\"name\":\"%s\",\"uptimeSec\":%lu}",
+             resetReasonName((esp_reset_reason_t)meta.history[i].reason),
+             (unsigned long)meta.history[i].uptimeSec);
+    out += buf;
+  }
+  out += "]},\"samples\":[";
+  for (uint16_t i = 0; i < n; ++i) {
+    const RebootSample &smp = page[i];
+    if (i) out += ',';
+    out += "{\"uptimeMs\":";
+    out += (unsigned long)smp.uptimeMs;
+    out += ",\"gear\":\"";
+    out += smp.gear[0] ? smp.gear : "-";
+    out += "\"";
+    for (uint8_t b = 0; b < 3u; ++b) {
+      char buf[160];
+      snprintf(buf, sizeof(buf),
+               ",\"can%uRx\":%lu,\"can%uQueued\":%lu,\"can%uRejected\":%lu,\"can%uBusOff\":%lu,\"can%uRecoveries\":%lu",
+               (unsigned)(b + 1u), (unsigned long)smp.rx[b],
+               (unsigned)(b + 1u), (unsigned long)smp.queued[b],
+               (unsigned)(b + 1u), (unsigned long)smp.rejected[b],
+               (unsigned)(b + 1u), (unsigned long)smp.busOff[b],
+               (unsigned)(b + 1u), (unsigned long)smp.recoveries[b]);
+      out += buf;
+    }
+    out += '}';
+  }
+  out += "],\"more\":";
+  out += more ? "true" : "false";
+  out += ",\"before\":";
+  out += (unsigned long)nextBefore;
+  out += '}';
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", out);
+}
+
+// ==== Wi-Fi 中继 / 电源 ====
+static void httpWifiUplink() {
+  if (server.method() == HTTP_POST) {
+    if (server.hasArg("off") && server.arg("off") != "0") {
+      wifiUplinkApply(false, String(), String());
+      server.send(200, "application/json", wifiUplinkJson());
+      return;
+    }
+    if (server.hasArg("ssid")) {
+      String ssid = server.arg("ssid");
+      ssid.trim();
+      String pass = server.hasArg("password") ? server.arg("password") : String();
+      if (ssid.length() < 1 || ssid.length() > 32 || pass.length() > 63) {
+        server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-ssid-or-password\"}");
+        return;
+      }
+      wifiExtLoadUplink();
+      if (pass.length() == 0) pass = wifiUplinkPass;   // 留空沿用已存密码
+      wifiUplinkApply(true, ssid, pass);
+      server.send(200, "application/json", wifiUplinkJson());
+      return;
+    }
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing-ssid\"}");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", wifiUplinkJson());
+}
+
+static void httpWifiPower() {
+  if (server.method() == HTTP_POST) {
+    if (server.hasArg("off") && server.arg("off") != "0") {
+      wifiPowerRequestOff();
+    } else if (server.hasArg("cancel") && server.arg("cancel") != "0") {
+      wifiPowerCancelOff();
+    } else if (server.hasArg("save") && server.arg("save") != "0") {
+      wifiExtLoadPolicy();
+      bool bootOn = wifipolBootOn, sleepEn = wifipolSleepEn;
+      if (server.hasArg("bootOn")) { if (!httpBoolArg("bootOn", bootOn)) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-bootOn\"}"); return; } }
+      if (server.hasArg("sleepEn")) { if (!httpBoolArg("sleepEn", sleepEn)) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-sleepEn\"}"); return; } }
+      uint16_t sleepMin = wifipolSleepMin;
+      if (server.hasArg("sleepMin")) {
+        const String v = server.arg("sleepMin");
+        const long m = v.toInt();
+        if (v.length() == 0 || m < 1 || m > 120) { server.send(400, "application/json", "{\"ok\":false,\"error\":\"sleepMin-must-be-1-120\"}"); return; }
+        sleepMin = (uint16_t)m;
+      }
+      wifiPowerSavePolicy(bootOn, sleepEn, sleepMin);
+    }
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", wifiPowerJson());
+}
+
 static void webTask(void *arg) {
   P4CAN_SERIAL_PRINTLN("WiFi: Starting AP...");
   while (!p4NetworkAllowsBle()) {
+    if (wifiExtBootShouldStayOff()) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
     if (p4NetworkBeginWifi()) {
       String ssid, password;
       wifiApLoadConfig(ssid, password);
@@ -7086,6 +7347,17 @@ static void webTask(void *arg) {
     server.on("/api/sru/stats", HTTP_GET, httpSruStats);
     server.on("/api/sru/config", HTTP_GET, httpSruConfig);
     server.on("/api/sru/config", HTTP_POST, httpSruConfig);
+    server.on("/api/system/chip-temp", HTTP_GET, httpChipTemp);
+    server.on("/api/system/module-switch", HTTP_GET, httpModuleSwitch);
+    server.on("/api/system/module-switch", HTTP_POST, httpModuleSwitch);
+    server.on("/api/system/reboot-record", HTTP_GET, httpRebootRecord);
+    server.on("/api/system/boot-diagnostics", HTTP_GET, httpBootDiagnostics);
+    server.on("/api/system/boot-diagnostics", HTTP_POST, httpBootDiagnostics);
+    server.on("/api/feifan/gauge", HTTP_GET, httpFeifanGauge);
+    server.on("/api/wifi/uplink", HTTP_GET, httpWifiUplink);
+    server.on("/api/wifi/uplink", HTTP_POST, httpWifiUplink);
+    server.on("/api/wifi/power", HTTP_GET, httpWifiPower);
+    server.on("/api/wifi/power", HTTP_POST, httpWifiPower);
     server.on("/api/service-mode/stats",HTTP_GET,httpServiceSettingsStats);
     server.on("/api/service-mode/enter",HTTP_POST,httpServiceSettingsEnter);
     server.on("/api/service-mode/restore",HTTP_POST,httpServiceSettingsRestore);

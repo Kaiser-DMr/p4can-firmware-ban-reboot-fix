@@ -13,6 +13,8 @@ constexpr uint32_t kTemplateFreshMs = 300;
 constexpr uint16_t kTemplateMinCount = 5;
 constexpr uint32_t kConfirmTimeoutMs = 1500;
 constexpr uint32_t kRetryCooldownMs = 1500;
+constexpr uint32_t kParkBurstIntervalMs = 20;
+constexpr uint8_t kParkMaxBursts = 50;
 
 enum class Protocol : uint8_t { Auto = 0, V12 = 1, V13V14 = 2 };
 enum class Target : uint8_t { None = 0, Park = 1, Reverse = 2, Drive = 4 };
@@ -46,6 +48,15 @@ struct Config {
   uint16_t obstacleConfirmDeg = 30;
   uint16_t obstacleThresholdCm = 60;
   Protocol protocol = Protocol::Auto;
+  uint16_t parkSideThresholdCm = 30;
+  uint16_t parkRearDeltaCm = 180;
+  // ── baicyber 扩展（配置格式 v5 起）──
+  bool brakeBypass = false;        // 跳过刹车确认（危险；App 端要二次确认）
+  uint8_t shiftLimit = 1;          // 每脚刹车最多换挡次数，0 = 不限（默认 1 = 官方「一脚刹车一次」）
+  bool scrollEnabled = false;      // 滚轮换挡
+  bool scrollBrakeAuth = false;    // 踩过一次刹车后保持授权（换一次挡 / 超速前滚轮可用）
+  uint8_t scrollLP = 0, scrollLN = 0, scrollRP = 0, scrollRN = 0;  // 0 无 / 1 D / 2 R / 3 P / 4 D-R 切换
+  uint8_t pressParkMode = 0;       // 0 关 / 1 单按右滚轮 → P / 2 长按(0.6 s)右滚轮 → P
 };
 
 inline bool configValid(const Config &c) {
@@ -54,11 +65,15 @@ inline bool configValid(const Config &c) {
       c.parkConfirmDeg >= 1 && c.parkConfirmDeg <= 720 &&
       c.driveReverseConfirmDeg >= 1 && c.driveReverseConfirmDeg <= 720 &&
       c.obstacleConfirmDeg >= 1 && c.obstacleConfirmDeg <= 720 &&
-      c.obstacleThresholdCm >= 1 && c.obstacleThresholdCm <= 499;
+      c.obstacleThresholdCm >= 1 && c.obstacleThresholdCm <= 499 &&
+      c.parkSideThresholdCm >= 10 && c.parkSideThresholdCm <= 200 &&
+      c.parkRearDeltaCm >= 50 && c.parkRearDeltaCm <= 450 &&
+      c.scrollLP <= 4 && c.scrollLN <= 4 && c.scrollRP <= 4 && c.scrollRN <= 4 &&
+      c.pressParkMode <= 2;
 }
 
-inline void serializeConfig(const Config &c, uint8_t out[22]) {
-  out[0] = 2;
+inline void serializeConfig(const Config &c, uint8_t out[36]) {
+  out[0] = 5;
   out[1] = c.enabled ? 1 : 0;
   out[2] = c.requireSeatbelt ? 1 : 0;
   out[3] = c.requireSteering ? 1 : 0;
@@ -78,24 +93,44 @@ inline void serializeConfig(const Config &c, uint8_t out[22]) {
   out[17] = c.steeringFallback ? 1 : 0;
   out[18] = c.hardCutSpeedKph;
   out[19] = c.parkSteeringFallback ? 1 : 0;
-  out[20] = 0;
-  out[21] = 0;
+  out[20] = c.parkSideThresholdCm & 0xFF;
+  out[21] = c.parkSideThresholdCm >> 8;
+  out[22] = c.parkRearDeltaCm & 0xFF;
+  out[23] = c.parkRearDeltaCm >> 8;
+  out[24] = c.brakeBypass ? 1 : 0;
+  out[25] = c.shiftLimit;
+  out[26] = c.scrollEnabled ? 1 : 0;
+  out[27] = c.scrollBrakeAuth ? 1 : 0;
+  out[28] = c.scrollLP;
+  out[29] = c.scrollLN;
+  out[30] = c.scrollRP;
+  out[31] = c.scrollRN;
+  out[32] = c.pressParkMode;
+  out[33] = 0;
+  out[34] = 0;
+  out[35] = 0;
 }
 inline bool deserializeConfig(const uint8_t *in, size_t length, Config &c) {
-  if (!in || (length != 16 && length != 18 && length != 20 && length != 22)) return false;
-  if ((in[0] != 1 && in[0] != 2) || (in[0] == 2 && length != 22) || in[1] > 1 || in[2] > 1 || in[3] > 1 || in[5] > 2 || in[14] > 2 ||
+  if (!in || (length != 16 && length != 18 && length != 20 && length != 22 && length != 26 && length != 28 && length != 36)) return false;
+  if ((in[0] != 1 && in[0] != 2 && in[0] != 3 && in[0] != 4 && in[0] != 5) ||
+      (in[0] == 2 && length != 22) ||
+      (in[0] == 3 && length != 26) ||
+      (in[0] == 4 && length != 28) ||
+      (in[0] == 5 && length != 36) ||
+      in[1] > 1 || in[2] > 1 || in[3] > 1 || in[5] > 2 || in[14] > 2 ||
       (length == 16 && in[15] != 0)) return false;
-  // Legacy v1 16-byte records reserved byte 15 as zero. They use the safe
-  // default threshold; new 18-byte records carry a 16-bit threshold.
   const uint16_t threshold = length >= 18 ? (in[15] | (uint16_t(in[16]) << 8)) : 60;
   if (length == 18 && in[17] != 0) return false;
   if (length == 20 && (in[18] != 0 || in[19] != 0)) return false;
   if (length >= 20 && in[17] > 1) return false;
   if (length == 22 && (in[19] > 1 || in[20] != 0 || in[21] != 0)) return false;
+  if (length == 26 && (in[19] > 1 || in[24] != 0 || in[25] != 0)) return false;
+  if (length == 28 && (in[19] > 1 || in[27] != 0)) return false;
+  if (length == 36 && (in[24] > 1 || in[26] > 1 || in[27] > 1 ||
+                       in[28] > 4 || in[29] > 4 || in[30] > 4 || in[31] > 4 ||
+                       in[32] > 2 || in[33] != 0 || in[34] != 0 || in[35] != 0)) return false;
   Config next;
-  // v1 used a global angle gate. Migrating its meaning must not silently
-  // retain live execution; preserve parameters and require an explicit re-enable.
-  next.enabled = in[0] == 2 && in[1] != 0;
+  next.enabled = (in[0] == 2 || in[0] == 3 || in[0] == 4 || in[0] == 5) && in[1] != 0;
   next.requireSeatbelt = in[2] != 0;
   next.requireSteering = in[3] != 0;
   next.maxSpeedKph = in[4];
@@ -107,8 +142,19 @@ inline bool deserializeConfig(const uint8_t *in, size_t length, Config &c) {
   next.protocol = static_cast<Protocol>(in[14]);
   next.obstacleThresholdCm = threshold;
   next.steeringFallback = length >= 20 && in[17] != 0;
-  next.hardCutSpeedKph = length == 22 ? in[18] : 10;
-  next.parkSteeringFallback = length == 22 && in[19] != 0;
+  next.hardCutSpeedKph = length >= 22 ? in[18] : 10;
+  next.parkSteeringFallback = length >= 22 && in[19] != 0;
+  next.parkSideThresholdCm = length >= 26 ? (in[20] | (uint16_t(in[21]) << 8)) : 30;
+  next.parkRearDeltaCm = length >= 26 ? (in[22] | (uint16_t(in[23]) << 8)) : 180;
+  next.brakeBypass = length >= 36 && in[24] != 0;
+  next.shiftLimit = length >= 36 ? in[25] : 1;   // 旧配置默认 1 次/刹（官方行为）
+  next.scrollEnabled = length >= 36 && in[26] != 0;
+  next.scrollBrakeAuth = length >= 36 && in[27] != 0;
+  next.scrollLP = length >= 36 ? in[28] : 0;
+  next.scrollLN = length >= 36 ? in[29] : 0;
+  next.scrollRP = length >= 36 ? in[30] : 0;
+  next.scrollRN = length >= 36 ? in[31] : 0;
+  next.pressParkMode = length >= 36 ? in[32] : 0;
   if (!configValid(next)) return false;
   c = next;
   return true;
@@ -193,7 +239,7 @@ inline bool templateReady(const Template &t, uint32_t now) {
 
 struct SafetyInputs {
   int gear = -1;
-  int driverBrake = -1, brakeApply = -1, accelerator = -1;
+  int driverBrake = -1, brakeApply = -1, brakeLamp = -1, accelerator = -1;
   int speedCentiKph = 0;
   bool speedValid = false;
   int leftFront = -1, leftRear = -1, rightFront = -1, rightRear = -1, trunk = -1;
@@ -251,7 +297,10 @@ struct EngineState {
   uint8_t fromGear = 0, target = 0;
   uint32_t sentMs = 0, resultMs = 0, lastAttemptMs = 0, brakeEpoch = 0;
   uint32_t sends = 0, confirmations = 0, failures = 0;
-  uint8_t lastCanId = 0, lastDlc = 0;
+  uint8_t burstCount = 0;
+  uint32_t lastBurstMs = 0;
+  uint16_t lastCanId = 0;
+  uint8_t lastDlc = 0;
   uint8_t lastData[8] = {};
 };
 enum class Deny : uint8_t {
@@ -280,12 +329,16 @@ struct Action {
 
 inline bool safetyReady(const SafetyInputs &in, const Config &cfg,
                        const Decision &decision = Decision{}) {
-  if (!in.brakeEpochValid || (!in.brakeEdge && !decision.authorizeDuringBrakeHold))
-    return false;
+  if (!cfg.brakeBypass) {
+    if (!in.brakeEpochValid || (!in.brakeEdge && !decision.authorizeDuringBrakeHold))
+      return false;
+  }
   if (in.gear != 1 && in.gear != 2 && in.gear != 4) return false;
-  if (in.driverBrake != 2) return false;
-  if (in.brakeApplyRequired && in.brakeApply != 1) return false;
-  if (!in.brakeApplyRequired && in.brakeApply != 0 && in.brakeApply != 1) return false;
+  if (!cfg.brakeBypass) {
+    if (in.driverBrake != 2) return false;
+    if (in.brakeApplyRequired && in.brakeApply != 1) return false;
+    if (!in.brakeApplyRequired && in.brakeApply != 0 && in.brakeApply != 1) return false;
+  }
   if (in.accelerator != 0) return false;
   if (!in.speedValid) return false;
   const int speed = in.speedCentiKph < 0 ? -in.speedCentiKph : in.speedCentiKph;
@@ -298,15 +351,19 @@ inline bool safetyReady(const SafetyInputs &in, const Config &cfg,
 }
 inline Deny safetyDeny(const SafetyInputs &in, const Config &cfg,
                       const Decision &decision = Decision{}) {
-  if (!in.brakeEpochValid ||
-      (!in.brakeEdge && !decision.authorizeDuringBrakeHold))
-    return Deny::BrakeNotArmed;
+  if (!cfg.brakeBypass) {
+    if (!in.brakeEpochValid ||
+        (!in.brakeEdge && !decision.authorizeDuringBrakeHold))
+      return Deny::BrakeNotArmed;
+  }
   if (in.gear != 1 && in.gear != 2 && in.gear != 4) return Deny::GearInvalid;
-  const bool applyUsable = in.brakeApply == 0 || in.brakeApply == 1;
-  if (in.driverBrake == 0 || in.driverBrake == 3 || in.brakeApply == -1 ||
-      (in.brakeApplyRequired ? in.brakeApply != 1 : !applyUsable))
-    return Deny::BrakeInvalid;
-  if (in.driverBrake != 2) return Deny::BrakeReleased;
+  if (!cfg.brakeBypass) {
+    const bool applyUsable = in.brakeApply == 0 || in.brakeApply == 1;
+    if (in.driverBrake == 0 || in.driverBrake == 3 || in.brakeApply == -1 ||
+        (in.brakeApplyRequired ? in.brakeApply != 1 : !applyUsable))
+      return Deny::BrakeInvalid;
+    if (in.driverBrake != 2) return Deny::BrakeReleased;
+  }
   if (in.accelerator != 0) return Deny::AcceleratorPressed;
   if (!in.speedValid) return Deny::SpeedInvalid;
   const int speed = in.speedCentiKph < 0 ? -in.speedCentiKph : in.speedCentiKph;
@@ -352,6 +409,23 @@ class ExecutionEngine {
         state.lastAttemptMs = now;
         if (state.failures != UINT32_MAX) ++state.failures;
         return {Deny::ConfirmTimeout};
+      }
+      if (state.fromGear == 1 && state.burstCount < kParkMaxBursts &&
+          static_cast<uint32_t>(now - state.lastBurstMs) >= kParkBurstIntervalMs) {
+        state.burstCount++;
+        state.lastBurstMs = now;
+        if (state.sends != UINT32_MAX) ++state.sends;
+        if (state.lastCanId == 0x229 && (state.lastDlc == 3 || state.lastDlc == 8)) {
+          editGear229(state.lastData, state.lastDlc, static_cast<Target>(state.target));
+        } else if (state.lastCanId == 0x678 && state.lastDlc == 7) {
+          editGear678(state.lastData, state.lastDlc, static_cast<Target>(state.target));
+        }
+        Action out;
+        out.send = true; out.reason = Deny::Ready;
+        out.canId = state.lastCanId; out.dlc = state.lastDlc;
+        out.target = static_cast<Target>(state.target);
+        memcpy(out.data, state.lastData, sizeof(out.data));
+        return out;
       }
       return {Deny::WaitConfirm};
     }
@@ -413,7 +487,8 @@ class ExecutionEngine {
     state.fromGear = static_cast<uint8_t>(in.gear);
     state.target = static_cast<uint8_t>(decision.target);
     state.sentMs = now; state.lastAttemptMs = now; state.brakeEpoch = in.brakeEpoch;
-    state.lastCanId = static_cast<uint8_t>(id); state.lastDlc = dlc;
+    state.burstCount = 0; state.lastBurstMs = now;
+    state.lastCanId = id; state.lastDlc = dlc;
     memcpy(state.lastData, data, sizeof(state.lastData));
     if (state.sends != UINT32_MAX) ++state.sends;
     return out;
