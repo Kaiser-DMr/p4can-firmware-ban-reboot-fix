@@ -6953,6 +6953,91 @@ static void httpRearFogStrobeStop() {
   server.send(200, "application/json", rearFogStrobeJson());
 }
 
+// ==== 无限距离召唤（SRU）：HTTP 接口 ====
+static void sruHexString(const bool have, const uint8_t *raw, char *hex) {
+  if (!have) { hex[0] = '\0'; return; }
+  static const char kDigits[] = "0123456789ABCDEF";
+  for (uint8_t i = 0; i < SRU_DLC; ++i) {
+    hex[i * 2] = kDigits[raw[i] >> 4];
+    hex[i * 2 + 1] = kDigits[raw[i] & 0x0Fu];
+  }
+  hex[SRU_DLC * 2] = '\0';
+}
+
+static void sruWriteMeters(JsonWriterArduino &jw, const char *key, double meters) {
+  if (meters < 0.0) { jw.i32(key, -1); return; }
+  double scaled = meters * 10.0 + 0.5;
+  if (scaled > 2147483647.0) scaled = 2147483647.0;
+  jw.fixed(key, (int32_t)scaled, 1);
+}
+
+static String sruJson() {
+  const uint32_t now = (uint32_t)millis();
+  SruStatusSnapshot s;
+  sruSnapshot(now, s);
+  String json;
+  JsonWriterArduino jw(json);
+  jw.boolean("ok", true);
+  jw.boolean("enabled", s.enabled);
+  jw.boolean("supported", s.supported);
+  jw.boolean("carValid", s.carValid);
+  jw.u32("carAgeMs", s.carAgeMs);
+  jw.boolean("goalValid", s.goalValid);
+  sruWriteMeters(jw, "goalM", s.goalM);
+  sruWriteMeters(jw, "stockM", s.stockM);
+  sruWriteMeters(jw, "outM", s.outM);
+  jw.u32("carGapMs", s.carGapMs);
+  jw.u32("rx309", s.rx309);
+  jw.u32("rx3db", s.rx3db);
+  jw.u32("rx3dc", s.rx3dc);
+  jw.u32("modified", s.modified);
+  jw.u32("hb", s.hb);
+  jw.u32("skipped", s.skipped);
+  jw.u32("txFail", s.txFail);
+  jw.u32("txBusy", s.txBusy);
+  jw.u32("echo", s.echo);
+  char hex[SRU_DLC * 2 + 1];
+  sruHexString(s.carHave, s.carRaw, hex);     jw.string("carHex", hex);
+  sruHexString(s.stockHave, s.stockRaw, hex); jw.string("inHex", hex);
+  sruHexString(s.outHave, s.outRaw, hex);     jw.string("outHex", hex);
+  sruHexString(s.goalHave, s.goalRaw, hex);   jw.string("goalHex", hex);
+  jw.finish();
+  return json;
+}
+
+static void httpSruStats() {
+  server.send(200, "application/json", sruJson());
+}
+
+static void httpSruConfig() {
+  if (server.method() != HTTP_POST) {
+    server.send(200, "application/json", sruJson());
+    return;
+  }
+  if (server.hasArg("id") && server.arg("id") != "sru") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"unknown-id\"}");
+    return;
+  }
+  String value;
+  if (server.hasArg("enabled")) value = server.arg("enabled");
+  else if (server.hasArg("value")) value = server.arg("value");
+  else { server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing-enabled\"}"); return; }
+  if (value != "0" && value != "1") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-enabled\"}");
+    return;
+  }
+  const bool on = (value == "1");
+  const char *note = "applied";
+  if (!sruSetEnabled(on, note)) {
+    String body = "{\"ok\":false,\"error\":\"";
+    body += note;
+    body += "\"}";
+    server.send(503, "application/json", body);
+    return;
+  }
+  server.send(200, "application/json", sruJson());
+}
+
 static void webTask(void *arg) {
   P4CAN_SERIAL_PRINTLN("WiFi: Starting AP...");
   while (!p4NetworkAllowsBle()) {
@@ -6998,6 +7083,9 @@ static void webTask(void *arg) {
     server.on("/api/rear-fog-strobe/stats", HTTP_GET, httpRearFogStrobeStats);
     server.on("/api/rear-fog-strobe/start", HTTP_POST, httpRearFogStrobeStart);
     server.on("/api/rear-fog-strobe/stop", HTTP_POST, httpRearFogStrobeStop);
+    server.on("/api/sru/stats", HTTP_GET, httpSruStats);
+    server.on("/api/sru/config", HTTP_GET, httpSruConfig);
+    server.on("/api/sru/config", HTTP_POST, httpSruConfig);
     server.on("/api/service-mode/stats",HTTP_GET,httpServiceSettingsStats);
     server.on("/api/service-mode/enter",HTTP_POST,httpServiceSettingsEnter);
     server.on("/api/service-mode/restore",HTTP_POST,httpServiceSettingsRestore);

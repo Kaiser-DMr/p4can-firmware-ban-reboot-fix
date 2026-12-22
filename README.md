@@ -5,7 +5,7 @@
 > 开启「封禁车辆」或「恢复 TLSSC」之后，车机不再频繁重启，也不用每次人工重启车机。
 > 基于 P4-CAN Universal **v3.35.3** 源码重编，附带前后灯爆闪（App 一键触发），兼容 **P4CAN Companion** App。
 
-[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr7--batt2-blue)](../../releases)
+[![Firmware](https://img.shields.io/badge/firmware-v3.35.3--eapnr7--batt2--sru1-blue)](../../releases)
 [![Base](https://img.shields.io/badge/base-P4--CAN%20Universal%203.35.3-lightgrey)](https://github.com/06066060606060/P4can-universal-unlock)
 [![App](https://img.shields.io/badge/app-P4CAN%20Companion%203.60%2B-green)](https://github.com/Kaiser-DMr/p4can-companion)
 [![License](https://img.shields.io/badge/license-GPLv3-orange)](LICENSE)
@@ -48,14 +48,16 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 ## 下载
 
-### 推荐 P4：`eapnr7-batt2`（重启修复 + 无拨杆爆闪手势 + 电池电量 / 健康度）
+### 推荐 P4：`eapnr7-batt2-sru1`（重启修复 + 无拨杆爆闪手势 + 电池电量 / 健康度 + 无限距离召唤）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,578,352 | `cdb77a25ccf1` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,576,608 | `e17701d54fbc` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,573,552 | `0a4429558228` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,571,808 | `b99af032a171` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,593,056 | `dc1d3d49babf` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,591,312 | `f2395d36ce56` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,588,256 | `dfefb314595e` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,586,512 | `51adff193b85` |
+
+上一版 `eapnr7-batt2`（重启修复 + 爆闪 + 电池，**不含**无限距离召唤）仍保留在 [`releases/fw-eapnr7`](../../releases/tag/fw-eapnr7)，回滚时用它。
 
 ### 仅回滚：`eapnr4-batt2`（**不含 eapnr5 重启修复**）
 
@@ -143,6 +145,21 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 
 完整分析见 [`docs/免重启-根因与修复-eapnr5.md`](docs/免重启-根因与修复-eapnr5.md)。**仍未有实车长时间验证**，目前是主机测试通过。
 
+### sru1 追加：无限距离召唤（当前推荐包包含）
+
+`summon_range_unlock.h`（对齐 baicyber/P4can-No-Reboot 的「无限距离召唤」）：把 CHASSIS 上原厂 `0x3DB`
+（车认为的手机坐标）的 lat/lon（bits 0..56）换成 `0x309`（车自己的 GPS）；收到原厂 `0x3DB` 立即改发一帧，
+并每 100 ms 补发一帧（10 Hz）。`byte7` 的精度位保留原厂值、`0x3DC` 目标点不动。
+
+- 只在「5 s 内见过原厂 `0x3DB`」且「车坐标 5 s 内更新过且有效」时发送；`0x3DC` 只用于显示目标距离；
+  自己发出去被控制器收回的帧按「内容 + 250 ms」识别并丢弃
+- 开关存 NVS（`sru/on`），默认关，断电保持；接口 `GET /api/sru/stats`、`POST /api/sru/config?enabled=1|0`
+- 只在 CAN B = CHASSIS 的布线（标准 3 / Y）生效；Model Y L `supported=false`
+- App **3.87** 起「功能 → 驾驶 → 无限距离召唤」在主线固件上可用（探测 `/api/sru/stats`）
+- 顺手修了 `eapNrTick()` 在持锁状态下取 epoch 恒为 0、导致窗口补发一帧都发不出去的问题
+
+详见 [`docs/无限距离召唤-sru.md`](docs/无限距离召唤-sru.md)。**未实车验证**，首次使用请驻车、全程看着车。
+
 ## 使用步骤
 
 1. 刷入与芯片匹配的包（P4 **v3.x** → `REV3`，**v1.x** → `REV1`，不确定先试 REV3）
@@ -185,7 +202,8 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 | `eapnr4-batt2`（仅回滚） | ✓ 一键 | 旧逻辑 | 同 eapnr3；Model Y L 不改写不补发，车端已是恢复值时不重复发。**不含 eapnr5 修复，挂 P 档仍会反复重启** |
 | `eapnr5`（仅源码） | ✓ 一键 | ✓✓ | 车端 `0x331` 只让位不结束窗口；静默 6 s 才恢复补发；窗口结束后有界重开（≤3 次） |
 | `eapnr6`（仅源码） | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆车型合成 0x249 帧爆闪 |
-| **`eapnr7-batt2`（本仓库推荐）** | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆合成帧 + 「连按远光 3 下开始 / 按住退出」+ 电池电量 / 健康度 |
+| `eapnr7-batt2`（上一版） | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆合成帧 + 「连按远光 3 下开始 / 按住退出」+ 电池电量 / 健康度 |
+| **`eapnr7-batt2-sru1`（当前推荐）** | ✓ 一键 | ✓✓ | eapnr7 + 无限距离召唤：0x3DB 手机坐标改用 0x309 车坐标 + 10 Hz 心跳 |
 
 本仓库固件基于 3.35.3，因此**不含** 3.35.6 / 3.35.8 的 Developer Test、网页语言切换、召唤版本、R79 驻车暂停等新功能。
 
@@ -201,9 +219,10 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 
 ```bash
 # 需要 Arduino CLI + esp32 core（ESP32-P4 支持版本）
+# Arduino CLI 要求 .ino 文件名与所在目录同名：先把源码目录复制成 P4-CAN-Universal-v3.35.3-zh 再编译
 arduino-cli compile \
-  --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-zh-eapnr4
+  --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,ChipVariant=postv3" \
+  P4-CAN-Universal-v3.35.3-zh
 
 # REV1.X 用 ChipVariant=prev3
 ```
@@ -216,19 +235,21 @@ arduino-cli compile \
 
 ```
 .
-├── firmware/          # P4 8 个 + T2CAN 2 个 OTA 包 + SHA256SUMS.txt
+├── firmware/          # P4 12 个 + T2CAN 2 个 OTA 包 + SHA256SUMS.txt
 ├── docs/
 │   ├── 电池电量与健康度.md         # 信号、异常处理、接口、验证
 │   ├── t2can-3.30.3-battery.patch  # T2CAN 相对上游的完整差异
 │   ├── 封禁重启修复-eapnr4.md      # eapnr4 改动、新字段、重启排查顺序
 │   ├── 封禁重启修复-eapnr3.md      # 复查结论 / 规则 / 字段 / 判读
 │   ├── 封禁重启修复-eapnr2.md      # 上一版说明（历史）
+│   ├── 无限距离召唤-sru.md          # SRU 原理、行为、接口、判读
 │   └── 3.35.3-App爆闪固件.md       # 爆闪接口与 App 字段对照
 ├── source/
-│   ├── p4can-3353-zh-eapnr4/       # P4 中文源码 = eapnr7（目录名沿用 eapnr4，含 eapnr5/6/7 改动）
-│   ├── p4can-3353-en-eapnr4/       # P4 英文源码 = eapnr7（目录名沿用 eapnr4）
+│   ├── p4can-3353-zh-eapnr4/       # P4 中文源码 = eapnr7 + sru1（目录名沿用 eapnr4；summon_range_unlock.h）
+│   ├── p4can-3353-en-eapnr4/       # P4 英文源码 = eapnr7 + sru1（目录名沿用 eapnr4）
 │   └── t2can-3303-batt2/          # T2CAN 上游 3.30.3 + 电池
 ├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（30 项，含 eapnr5 让位 / 重开窗）
+├── tests/sru_host_test.cpp            # 无限距离召唤主机测试（45 项：位布局 / 改写 / 门限 / 心跳 / 自收帧）
 ├── NOTICE.md          # 上游与第三方声明
 └── LICENSE            # GPL v3.0
 ```
@@ -280,12 +301,22 @@ Up to eapnr4, the first stock `0x331` permanently closed the window, so a second
 - After a window closes, if the bus is still alive (a frame within 1 s) and `0x331` has been silent for 6 s, the window is reopened (`armReason=rearm`), at most 3 windows per power cycle.
 - Diagnostics add `windows` / `stockHold` / `stockYield`; `version` is now `4`.
 
+### sru1 (included in the recommended build)
+
+Unlimited Summon (`summon_range_unlock.h`, behaviour matched to baicyber/P4can-No-Reboot):
+the phone coordinates in the stock CHASSIS `0x3DB` (bits 0..56) are replaced with the car's own position from `0x309`;
+the rewritten frame is sent as soon as a stock `0x3DB` arrives and re-sent every 100 ms (10 Hz). `byte7` keeps the stock
+accuracy bits and `0x3DC` is untouched. Only sends while a stock `0x3DB` was seen within 5 s and the car position is fresh
+and valid; self-echoes of our own frames (same bytes, ≤250 ms) are dropped. Switch is stored in NVS (`sru/on`), default off:
+`GET /api/sru/stats`, `POST /api/sru/config?enabled=1|0`. Only on standard 3/Y wiring (CAN B = CHASSIS); YL reports
+`supported=false`. App 3.87+ exposes it under Features → Driving → Unlimited Summon. **Not validated on a car.**
+
 **`eapnr4-batt2` does not include these changes — keep it for rollback only.** None of this has been validated on a car over a long period; only host tests pass so far.
 
 ### Quick start
 
 1. Flash the matching package — P4 **v3.x** → `REV3`, **v1.x** → `REV1`.
-2. Check `fwVersion` is `v3.35.3-strobe1-eapnr7-batt2[-zh]`.
+2. Check `fwVersion` is `v3.35.3-strobe1-eapnr7-batt2-sru1[-zh]`.
 3. Enable TLSSC restore in the app or the web UI (Settings → Service Mode).
 4. Drive normally. After the first stock `0x331` the cache is built; every later wake-up replays automatically. No P4 reboot needed.
 
@@ -303,7 +334,8 @@ Up to eapnr4, the first stock `0x331` permanently closed the window, so a second
 | `eapnr4-batt2` (rollback only) | ✓ | old logic | eapnr3 + Model Y L changes. **No eapnr5 fix: repeated reboots in Park can still happen** |
 | `eapnr5` (source only) | ✓ | ✓✓ | yield instead of ending on stock 0x331; resume after 6 s quiet; bounded re-arm (≤3) |
 | `eapnr6` (source only) | ✓ | ✓✓ | eapnr5 + synthetic 0x249 frames for stalkless strobe |
-| **`eapnr7-batt2` (recommended)** | ✓ | ✓✓ | eapnr5 + synthetic frames + triple high-beam press to start / hold to stop + battery SOC / SOH |
+| `eapnr7-batt2` (previous) | ✓ | ✓✓ | eapnr5 + synthetic frames + triple high-beam press to start / hold to stop + battery SOC / SOH |
+| **`eapnr7-batt2-sru1` (recommended)** | ✓ | ✓✓ | eapnr7 + Unlimited Summon: rewrite 0x3DB phone position from 0x309 + 10 Hz heartbeat |
 
 ### Flashing notes
 
@@ -315,8 +347,8 @@ Up to eapnr4, the first stock `0x331` permanently closed the window, so a second
 
 ```bash
 arduino-cli compile \
-  --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,ChipVariant=postv3" \
-  source/p4can-3353-en-eapnr4
+  --fqbn "esp32:esp32:esp32p4:PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,ChipVariant=postv3" \
+  P4-CAN-Universal-v3.35.3-app-eapnr
 ```
 
 Use `ChipVariant=prev3` for REV1.X boards.

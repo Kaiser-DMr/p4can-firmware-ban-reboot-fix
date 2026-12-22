@@ -80,7 +80,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.35.3-strobe1-eapnr7-batt2"
+#define FW_VERSION "v3.35.3-strobe1-eapnr7-batt2-sru1"
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -93,6 +93,7 @@
 #include "can_busoff_persistence.h"
 #include "vehicle_logic.h"
 #include "eap_norestart.h"
+#include "summon_range_unlock.h"
 #include "automatic_shift/gear_shift_runtime.h"
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
@@ -232,6 +233,7 @@ void setup() {
   gearShiftConfigLoad();
   serviceSettingsLoad();
   eapNrLoad();
+  sruLoad();
   lightingSettingsLoad();
   continuousApControlLoad();
   nagCfgLoad();

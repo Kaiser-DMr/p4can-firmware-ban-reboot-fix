@@ -327,12 +327,14 @@ static void eapNrTick() {
   memcpy(out.data, eapNrFrame, EAP_NR_DLC);
   portEXIT_CRITICAL(&eapNrMux);
 
+  // epoch 必须在取屏障锁之前快照：canTxEpochSnapshot() 自己也会以 0 超时去拿同一把
+  // 非递归锁，持锁时调用只会拿到 0，下面 epoch != 0 永远不成立 → 一帧都发不出去。
+  const uint32_t epoch = canTxEpochSnapshot();
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) {
     eapNrReplayBusy++;
     return;
   }
   esp_err_t err = ESP_ERR_INVALID_STATE;
-  const uint32_t epoch = canTxEpochSnapshot();
   // 拿屏障期间车端帧可能已经到达并结束窗口，发送前再确认。
   if (eapNrWindowActive && !canTxAdministrativeHold && !canUsbPassive() && p4CanAllRunning() &&
       epoch != 0u && epoch == canTxBarrierState.epoch &&

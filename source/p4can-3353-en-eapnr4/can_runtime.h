@@ -729,6 +729,7 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr && f.identifier==0x331u) eapNrObserve331(p4CanBusB(),f);
+      if(!f.extd && !f.rtr) sruObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) headlightStrobeObserveCan(f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.
@@ -886,6 +887,7 @@ static void canTaskTwai(void* arg) {
     }
     blinkATxTick();
     eapNrTick();
+    sruTick();
     headlightStrobeGestureTick((uint32_t)millis());
     headlightStrobeTick();
     rearFogStrobeTick();
