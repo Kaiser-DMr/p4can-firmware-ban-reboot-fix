@@ -48,7 +48,22 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 ## 下载
 
-### 推荐 P4：`eapnr7-batt2-sru1-all`（重启修复 + 无拨杆爆闪 + 电池 + 无限距离召唤 + 完整 SmartShift / 胎压 / 芯片温度 / Wi-Fi 中继与电源 / 模块总开关 / 重启记录）
+### 最新：`v3.39.0-eapnr7-batt2-sru1-all`（上游 v3.39.0 基线 · 多语言单包 · 移植全部自研功能）
+
+以上游 `P4can-universal-unlock` **v3.39.0 Prerealease** 为基线，重做全部自研功能移植：上游又自带新版 EAP 免重启引擎、
+新版灯光模块（无拨杆远光按钮 / 后雾灯双击左滚轮 / 可调频率时长）、SmartShift v6、座椅控制、开门双闪、R79 Hardcore / Summon Test、
+DCAS 限速偏移、三语界面（EN / zh-CN / zh-TW）等；本仓库再叠加电池 SOC/健康度、胎压、芯片温度接口、Wi-Fi 中继/电源、
+功能开关（模块总开关）、重启记录/启动诊断、SRU 强化与 Service Mode 兼容字段。详见
+[`docs/固件-v3.39.0-移植说明.md`](docs/固件-v3.39.0-移植说明.md)。
+
+| 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
+|---|---|---|---|---|
+| [`P4CAN-v3.39.0-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.39.0-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | EN / 中文 / 繁體 | 1,890,464 | `f650d02a6d6b` |
+| [`P4CAN-v3.39.0-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.39.0-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | EN / 中文 / 繁體 | 1,888,736 | `deb6f61399b0` |
+
+> 多语言已合入同一包，不再分 zh / en 两个文件；旧 `v3.35.3` 各包保留在下方用于回滚。
+
+### 上一版（回滚）：P4：`eapnr7-batt2-sru1-all`（v3.35.3）（重启修复 + 无拨杆爆闪 + 电池 + 无限距离召唤 + 完整 SmartShift / 胎压 / 芯片温度 / Wi-Fi 中继与电源 / 模块总开关 / 重启记录）
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|

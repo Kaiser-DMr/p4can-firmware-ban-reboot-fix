@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/kl79613/P4Can-automatic-shifting",
+  "commit": "c61c90dd40153b62271e524bcd354a75900e9749",
+  "core_files_unmodified": false,
+  "adaptations": "Local core and runtime changes include Juniper protocol restrictions, brake prearm, read-only Park diagnostics, versioned configuration, application TX barrier, recovery handling and UI integration."
+}
