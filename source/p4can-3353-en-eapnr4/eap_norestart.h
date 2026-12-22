@@ -1,25 +1,33 @@
 // ─────────────────────────────────────────────────────────────
-// EAP / TLSSC 免重启补发（eapnr3）
+// EAP / TLSSC 免重启补发（当前实现：eapnr5，随 eapnr7 发布）
 //
 // 目标固件：P4-CAN Universal v3.35.3（中 / 英文同源）
-// eapnr4：Model Y L 不补发；逐帧改写车端已是目标值时不重复发；诊断计数细分（见 service_settings.h）
+//
+// 代号沿革（同一文件逐版演进；源码目录名仍沿用 eapnr4，实际是 eapnr7 源码）：
+//   eapnr3  按车辆唤醒开窗补发；修复 eapnr2 的 8 字节缓存 / 休眠发帧 / 与真帧交替
+//   eapnr4  Model Y L 不补发；车端已是目标值时不重复发；逐帧改写计数细分（service_settings.h）
+//   eapnr5  车端 0x331 只让位不结束窗口；6 s 静默才恢复补发；窗口结束后有界重开（≤3 次）——当前逻辑
 //
 // 原有逻辑（service_settings.h: chinaRestoreEcho）：
 //   车发 0x331 → 改 byte0 低 6 位为 0x1B → 补发一帧。
 //   车机只在自己启动时读一次 DAS 配置；如果那一刻总线上没有改过的 0x331，
 //   就会锁存“封禁”，必须人工重启车机。
 //
-// 补发只在「车辆刚从休眠 / 断电醒来」时进行：
-//   1) 缓存最近一次补丁后的 0x331（固定 6 字节，与 chinaRestoreEcho 一致）
-//   2) 开窗时机：CHASSIS 总线安静 ≥ 10 s 之后出现第一帧报文
-//        · P4 断电上电（POWERON / BROWNOUT）视为刚经历过安静
-//        · 软件重启 / OTA / 看门狗 / 运行中切换开关都不会开窗
-//   3) 窗口内 10 Hz 补发缓存帧；看到车端自己的 0x331 立即结束本次窗口，
-//      交回 chinaRestoreEcho 的读-改-重发，不与原车帧交替
-//   4) 60 s、600 帧、总线再次安静 1 s 任一到达即结束
-//   5) NVS 写入放在 loop()，不在 CAN 任务里阻塞
+// 当前行为（eapnr5）：
+//   1) 缓存最近一次补丁后的 0x331（固定 6 字节）；NVS 写入放在 loop()，不在 CAN 任务里阻塞
+//   2) 开窗：CHASSIS 总线安静 ≥ 10 s 后出现第一帧报文；P4 断电上电（POWERON / BROWNOUT）视为刚经历过安静；
+//      软件重启 / OTA / 看门狗 / 运行中切换开关都不开窗
+//   3) 窗口内 10 Hz 补发缓存帧；60 s、600 帧、总线再次安静 1 s 任一到达即结束
+//   4) 车端自己发 0x331 → 只让位（eapNrStockHold = true，stockYield++），不再提前结束窗口；
+//      0x331 静默 ≥ 6 s（EAP_NR_STOCK_QUIET_MS）才恢复补发，绝不与真帧交替注入
+//   5) 窗口结束后：总线仍活（1 s 内有报文）且 0x331 静默 ≥ 6 s（EAP_NR_REARM_GAP_MS）
+//      → 判定车机重启过，重新开窗（armReason = rearm）；每个上电周期最多开窗 3 次（EAP_NR_MAX_WINDOWS）
+//   6) 诊断字段：windows / stockHold / stockYield，armReason 新增 rearm，version = 4
 //
-// eapnr2 → eapnr3 修复：
+// 注意：firmware/ 里的 eapnr4-batt2 包是 eapnr5 之前的构建（没有上面 4、5 两条，仍会复现挂 P 档
+//       反复重启），只留作回滚；验证重启修复请刷 eapnr7-batt2。
+//
+// 历史修复（eapnr2 → eapnr3，仍保留）：
 //   · 缓存长度：eapnr2 固定按 8 字节写 NVS 并补发 8 字节 0x331，原车是 6 字节
 //   · 总线休眠时补发：eapnr2 上电后不管有没有车端报文就开始发，向休眠总线
 //     连发 60 s，会唤醒 / 拖住整车网络

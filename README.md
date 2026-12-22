@@ -57,9 +57,10 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 | [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,573,552 | `0a4429558228` |
 | [`P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,571,808 | `b99af032a171` |
 
-上一版 `eapnr4-batt2` 仍保留在 [`releases/fw-eapnr4`](../../releases/tag/fw-eapnr4)，回滚时用它。
+### 仅回滚：`eapnr4-batt2`（**不含 eapnr5 重启修复**）
 
-### 旧版 P4：`eapnr4-batt2`（爆闪 + 封禁重启修复 eapnr4 + 电池电量 / 健康度）
+> ⚠️ 这个包停在 eapnr5 之前：车端一发 `0x331` 窗口就永久关闭，也不会重开，**挂 P 档仍可能反复黑屏重启**。
+> 只保留作回滚用（[`releases/fw-eapnr4`](../../releases/tag/fw-eapnr4)）；验证/日常使用请刷上面的 `eapnr7-batt2`。
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
@@ -129,10 +130,23 @@ shasum -a 256 -c SHA256SUMS.txt
 
 详细说明见 [`docs/封禁重启修复-eapnr3.md`](docs/封禁重启修复-eapnr3.md)。
 
+### eapnr5 追加（当前 eapnr7 包含）
+
+eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期里车机再重启就没有补发，是挂 P 档反复重启的根因。eapnr5 改为：
+
+| # | 规则 |
+|---|---|
+| 1 | 车端发 `0x331` 只**让位**（`stockHold=true`、`stockYield++`），窗口保持开启 |
+| 2 | `0x331` 静默 ≥ 6 s 才恢复补发（`EAP_NR_STOCK_QUIET_MS`），不再与真帧交替 |
+| 3 | 窗口结束后，总线仍活（1 s 内有报文）且 `0x331` 静默 ≥ 6 s → 有界重开窗口（`armReason=rearm`，每上电周期最多 3 次） |
+| 4 | 诊断新增 `windows` / `stockHold` / `stockYield`，`version` 升到 `4` |
+
+完整分析见 [`docs/免重启-根因与修复-eapnr5.md`](docs/免重启-根因与修复-eapnr5.md)。**仍未有实车长时间验证**，目前是主机测试通过。
+
 ## 使用步骤
 
 1. 刷入与芯片匹配的包（P4 **v3.x** → `REV3`，**v1.x** → `REV1`，不确定先试 REV3）
-2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr4-batt2` 或 `-batt2-zh`
+2. 确认版本号：`GET /api/system/stats` → `fwVersion = v3.35.3-strobe1-eapnr7-batt2` 或 `-batt2-zh`
 3. App 或网页（设置 → 服务模式）打开「恢复 TLSSC」
 4. 正常用车。车辆第一次发出 0x331 后 P4 自动建立缓存，之后每次车辆唤醒自动补发
 
@@ -144,7 +158,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 | 字段 | 正常值 |
 |---|---|
-| `version` | `3` |
+| `version` | `4`（eapnr5 起；旧包 eapnr4 为 3） |
 | `cacheLen` / `cacheHex` | `6` / 以 `1B` 开头 |
 | `armReason` | `wake` 或 `poweron`（本轮开过窗），`none` 表示车一直醒着 |
 | `endReason` | 通常为 `stock`（车端 0x331 已接管） |
@@ -168,7 +182,10 @@ shasum -a 256 -c SHA256SUMS.txt
 | `eapnr2`（已撤下） | ✓ 一键 | 部分 | 8 字节帧、P4 上电即发、常电不补 |
 | `eapnr3` | ✓ 一键 | ✓ | 每次车辆唤醒补发，车端接管即停 |
 | `eapnr3-batt2` | ✓ 一键 | ✓ | 同 eapnr3，另加电池电量 / 健康度 |
-| **`eapnr4-batt2`（本仓库推荐）** | ✓ 一键 | ✓ | 同 eapnr3；Model Y L 不改写不补发，车端已是恢复值时不重复发，逐帧改写计数细分 |
+| `eapnr4-batt2`（仅回滚） | ✓ 一键 | 旧逻辑 | 同 eapnr3；Model Y L 不改写不补发，车端已是恢复值时不重复发。**不含 eapnr5 修复，挂 P 档仍会反复重启** |
+| `eapnr5`（仅源码） | ✓ 一键 | ✓✓ | 车端 `0x331` 只让位不结束窗口；静默 6 s 才恢复补发；窗口结束后有界重开（≤3 次） |
+| `eapnr6`（仅源码） | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆车型合成 0x249 帧爆闪 |
+| **`eapnr7-batt2`（本仓库推荐）** | ✓ 一键 | ✓✓ | eapnr5 + 无拨杆合成帧 + 「连按远光 3 下开始 / 按住退出」+ 电池电量 / 健康度 |
 
 本仓库固件基于 3.35.3，因此**不含** 3.35.6 / 3.35.8 的 Developer Test、网页语言切换、召唤版本、R79 驻车暂停等新功能。
 
@@ -208,10 +225,10 @@ arduino-cli compile \
 │   ├── 封禁重启修复-eapnr2.md      # 上一版说明（历史）
 │   └── 3.35.3-App爆闪固件.md       # 爆闪接口与 App 字段对照
 ├── source/
-│   ├── p4can-3353-zh-eapnr4/       # P4 中文 · 爆闪 + eapnr4 + 电池（对应 -zh 包）
-│   ├── p4can-3353-en-eapnr4/       # P4 英文 · 爆闪 + eapnr4 + 电池（对应英文包）
+│   ├── p4can-3353-zh-eapnr4/       # P4 中文源码 = eapnr7（目录名沿用 eapnr4，含 eapnr5/6/7 改动）
+│   ├── p4can-3353-en-eapnr4/       # P4 英文源码 = eapnr7（目录名沿用 eapnr4）
 │   └── t2can-3303-batt2/          # T2CAN 上游 3.30.3 + 电池
-├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（26 项）
+├── tests/eap_norestart_host_test.cpp  # 补发状态机主机测试（30 项，含 eapnr5 让位 / 重开窗）
 ├── NOTICE.md          # 上游与第三方声明
 └── LICENSE            # GPL v3.0
 ```
@@ -239,7 +256,7 @@ GPL v3.0，见 [LICENSE](LICENSE)。上游：[06066060606060/P4can-universal-unl
 
 Firmware builds for **P4-CAN Universal v3.35.3** (ESP32-P4) that stop the head unit from rebooting when "Ban vehicle" or "Restore TLSSC" is enabled, plus front headlight and rear fog strobe controllable from the **P4CAN Companion** app.
 
-`batt2` adds read-only battery state of charge and state of health (`GET /api/battery/stats`, plus `slow.battery` in the home snapshot) on both P4 (`v3.35.3-strobe1-eapnr4-batt2`) and T2CAN (`v3.30.3-batt2`). See [`docs/电池电量与健康度.md`](docs/电池电量与健康度.md) for signals, failure states and validation.
+`batt2` adds read-only battery state of charge and state of health (`GET /api/battery/stats`, plus `slow.battery` in the home snapshot) on both P4 (`v3.35.3-strobe1-eapnr7-batt2`) and T2CAN (`v3.30.3-batt2`). See [`docs/电池电量与健康度.md`](docs/电池电量与健康度.md) for signals, failure states and validation.
 
 ### The problem
 
@@ -254,10 +271,21 @@ Replay only when the **vehicle has just woken up**, enabled by default:
 3. Stop on stock `0x331`, 60 s, 600 frames, 1 s of renewed silence, or when disabled.
 4. Fixed 6-byte frames; only CHASSIS `0x331` is cached. NVS writes moved to `loop()`; the legacy 8-byte cache is erased.
 
+### eapnr5 (included in eapnr7)
+
+Up to eapnr4, the first stock `0x331` permanently closed the window, so a second head-unit restart in the same power cycle got no replay — the cause of repeated reboots in Park. eapnr5 changes this:
+
+- Stock `0x331` only makes the replay **yield** (`stockHold=true`, `stockYield++`); the window stays open.
+- Replay resumes only after `0x331` has been silent for 6 s (`EAP_NR_STOCK_QUIET_MS`), so it never interleaves with real frames.
+- After a window closes, if the bus is still alive (a frame within 1 s) and `0x331` has been silent for 6 s, the window is reopened (`armReason=rearm`), at most 3 windows per power cycle.
+- Diagnostics add `windows` / `stockHold` / `stockYield`; `version` is now `4`.
+
+**`eapnr4-batt2` does not include these changes — keep it for rollback only.** None of this has been validated on a car over a long period; only host tests pass so far.
+
 ### Quick start
 
 1. Flash the matching package — P4 **v3.x** → `REV3`, **v1.x** → `REV1`.
-2. Check `fwVersion` is `v3.35.3-strobe1-eapnr3[-zh]`.
+2. Check `fwVersion` is `v3.35.3-strobe1-eapnr7-batt2[-zh]`.
 3. Enable TLSSC restore in the app or the web UI (Settings → Service Mode).
 4. Drive normally. After the first stock `0x331` the cache is built; every later wake-up replays automatically. No P4 reboot needed.
 
@@ -272,7 +300,10 @@ Replay only when the **vehicle has just woken up**, enabled by default:
 | `eapnr2` (withdrawn) | ✓ | partial | 8-byte frame, fires on any P4 boot |
 | `eapnr3` | ✓ | ✓ | per vehicle wake-up, yields to stock |
 | `eapnr3-batt2` | ✓ | ✓ | eapnr3 + battery SOC / SOH |
-| **`eapnr4-batt2`** | ✓ | ✓ | eapnr3 + no rewrite/replay on Model Y L, no duplicate when stock is already restored, finer rewrite counters |
+| `eapnr4-batt2` (rollback only) | ✓ | old logic | eapnr3 + Model Y L changes. **No eapnr5 fix: repeated reboots in Park can still happen** |
+| `eapnr5` (source only) | ✓ | ✓✓ | yield instead of ending on stock 0x331; resume after 6 s quiet; bounded re-arm (≤3) |
+| `eapnr6` (source only) | ✓ | ✓✓ | eapnr5 + synthetic 0x249 frames for stalkless strobe |
+| **`eapnr7-batt2` (recommended)** | ✓ | ✓✓ | eapnr5 + synthetic frames + triple high-beam press to start / hold to stop + battery SOC / SOH |
 
 ### Flashing notes
 
