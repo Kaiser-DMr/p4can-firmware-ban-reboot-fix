@@ -11,42 +11,95 @@
 // 一帧带原始状态的副本，让恢复更即时。
 //
 // 单次最长 30 秒；间隔沿用「前大灯爆闪」的 intervalMs（默认 100 ms）。
+//
+// 触发方式（NVS rfog/trigger，默认 0）：
+//   0 = 手动：App / 网页按钮调用 /api/rear-fog-strobe/start。
+//   1 = 滚轮手势（借鉴 baicyber/P4can-No-Reboot）：0x3C2 page1 按住右滚轮 +
+//       左滚轮向下滚，触发一次 20 下、100 ms 半周期的突发（约 3.9 秒）。手动按钮仍可用。
+
+#pragma once
+#include "lighting/lighting_reference_pure.h"
 
 static constexpr uint16_t REAR_FOG_FRAME_ID = 0x273;
 static constexpr uint8_t REAR_FOG_BIT_BYTE = 2;
 static constexpr uint8_t REAR_FOG_BIT_MASK = 0x80;
 static constexpr uint32_t REAR_FOG_MAX_MS = 30000;
 static constexpr uint32_t REAR_FOG_TEMPLATE_TTL_MS = 2000;
+// 滚轮手势突发：20 下 × 100 ms 半周期（对齐 baicyber 的 LIGHTING_REAR_FOG_*）。
+static constexpr uint32_t REAR_FOG_GESTURE_HALF_MS = 100;
+static constexpr uint32_t REAR_FOG_GESTURE_FLASHES = 20;
+static constexpr uint32_t REAR_FOG_GESTURE_TOTAL_MS =
+    REAR_FOG_GESTURE_HALF_MS * (REAR_FOG_GESTURE_FLASHES * 2u);  // 4 s 上限（第 20 下结束即停）
+static constexpr uint32_t REAR_FOG_GESTURE_COOLDOWN_MS = 500;
 
 enum RearFogStopReason : uint8_t {
   REAR_FOG_STOP_NONE = 0,
   REAR_FOG_STOP_USER = 1,
   REAR_FOG_STOP_TIMEOUT = 2,
   REAR_FOG_STOP_NO_FRAME = 3,
+  REAR_FOG_STOP_BURST = 4,
+};
+
+enum RearFogTriggerMode : uint8_t {
+  REAR_FOG_TRIGGER_MANUAL = 0,
+  REAR_FOG_TRIGGER_SCROLL = 1,
+};
+
+struct RearFogStrobeConfig {
+  uint8_t trigger;
 };
 
 struct RearFogStrobeState {
-  bool active;
-  bool templateValid;
-  uint8_t bus;              // 0 = CAN A（Body/Vehicle），1 = CAN B
-  uint8_t templateData[8];
-  uint8_t templateDlc;
-  uint32_t templateMs;
-  uint32_t startedAtMs;
-  uint32_t lastToggleMs;
-  uint32_t lastSendMs;   // 最近一次真正发出 0x273 的时刻（自走节拍用）
-  bool phaseOn;
-  uint32_t pulses;
-  uint32_t txOk;
-  uint32_t txFail;
-  bool stockFogOn;          // 整车自己的后雾灯状态（出发前）
-  uint8_t stopReason;
+  bool active = false;
+  bool templateValid = false;
+  uint8_t bus = 1;          // 0 = CAN A（Body/Vehicle），1 = CAN B
+  uint8_t templateData[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  uint8_t templateDlc = 8;
+  uint32_t templateMs = 0;
+  uint32_t startedAtMs = 0;
+  uint32_t lastToggleMs = 0;
+  uint32_t lastSendMs = 0;   // 最近一次真正发出 0x273 的时刻（自走节拍用）
+  bool phaseOn = false;
+  uint32_t pulses = 0;
+  uint32_t txOk = 0;
+  uint32_t txFail = 0;
+  bool stockFogOn = false;          // 整车自己的后雾灯状态（出发前）
+  uint8_t stopReason = REAR_FOG_STOP_NONE;
+  uint32_t maxMs = REAR_FOG_MAX_MS;  // 本次运行总时长上限
+  uint32_t burstLimit = 0;           // >0 = 闪满这么多下提前停（滚轮手势 20）
+  uint8_t runTrigger = REAR_FOG_TRIGGER_MANUAL;
+  uint32_t gestureCount = 0;
+  uint32_t lastGestureMs = 0;
 };
 
 static portMUX_TYPE rearFogStrobeMux = portMUX_INITIALIZER_UNLOCKED;
-static RearFogStrobeState rearFogStrobeState = {
-    false, false, 1, {0, 0, 0, 0, 0, 0, 0, 0}, 8, 0, 0, 0, 0, false, 0, 0, 0, false,
-    REAR_FOG_STOP_NONE};
+static RearFogStrobeState rearFogStrobeState;
+static RearFogStrobeConfig rearFogStrobeConfig = {REAR_FOG_TRIGGER_MANUAL};
+static bool rearFogStrobeConfigLoaded = false;
+
+static void rearFogStrobeLoadConfig() {
+  if (rearFogStrobeConfigLoaded) return;
+  Preferences p;
+  if (p.begin("rfog", true)) {
+    const uint8_t t = p.getUChar("trigger", 0);
+    rearFogStrobeConfig.trigger = (t == REAR_FOG_TRIGGER_SCROLL) ? REAR_FOG_TRIGGER_SCROLL
+                                                                 : REAR_FOG_TRIGGER_MANUAL;
+    p.end();
+  }
+  rearFogStrobeConfigLoaded = true;
+}
+
+static bool rearFogStrobeSaveConfig(uint8_t trigger) {
+  if (trigger != REAR_FOG_TRIGGER_MANUAL && trigger != REAR_FOG_TRIGGER_SCROLL) return false;
+  Preferences p;
+  if (!p.begin("rfog", false)) return false;
+  const size_t n = p.putUChar("trigger", trigger);
+  p.end();
+  if (n != 1) return false;
+  rearFogStrobeConfig.trigger = trigger;
+  rearFogStrobeConfigLoaded = true;
+  return true;
+}
 
 static inline bool rearFogBitOn(const uint8_t *data) {
   return (data[REAR_FOG_BIT_BYTE] & REAR_FOG_BIT_MASK) != 0;
@@ -77,7 +130,8 @@ static uint32_t rearFogStrobeRemainingMs() {
   portENTER_CRITICAL(&rearFogStrobeMux);
   if (rearFogStrobeState.active) {
     const uint32_t elapsed = (uint32_t)millis() - rearFogStrobeState.startedAtMs;
-    remaining = elapsed >= REAR_FOG_MAX_MS ? 0 : (REAR_FOG_MAX_MS - elapsed);
+    const uint32_t maxMs = rearFogStrobeState.maxMs;
+    remaining = elapsed >= maxMs ? 0 : (maxMs - elapsed);
   }
   portEXIT_CRITICAL(&rearFogStrobeMux);
   return remaining;
@@ -167,9 +221,12 @@ static void rearFogStrobeStop(uint8_t reason) {
   rearFogStrobeSend(bus, snapshot, dlc, stockOn);
 }
 
-static bool rearFogStrobeStart() {
+static bool rearFogStrobeStart(bool byGesture = false) {
   if (vehicleProfileSetupMode) return false;
   const uint32_t now = (uint32_t)millis();
+  uint8_t snap[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  uint8_t sbus = 1, sdlc = 8;
+  bool started = false;
   portENTER_CRITICAL(&rearFogStrobeMux);
   const bool busy = rearFogStrobeState.active;
   const bool fresh =
@@ -184,9 +241,39 @@ static bool rearFogStrobeStart() {
     rearFogStrobeState.txOk = 0;
     rearFogStrobeState.txFail = 0;
     rearFogStrobeState.stopReason = REAR_FOG_STOP_NONE;
+    rearFogStrobeState.runTrigger = byGesture ? REAR_FOG_TRIGGER_SCROLL : REAR_FOG_TRIGGER_MANUAL;
+    rearFogStrobeState.maxMs = byGesture ? REAR_FOG_GESTURE_TOTAL_MS : REAR_FOG_MAX_MS;
+    rearFogStrobeState.burstLimit = byGesture ? REAR_FOG_GESTURE_FLASHES : 0;
+    sbus = rearFogStrobeState.bus;
+    sdlc = rearFogStrobeState.templateDlc;
+    memcpy(snap, rearFogStrobeState.templateData, 8);
+    started = true;
   }
   portEXIT_CRITICAL(&rearFogStrobeMux);
-  return !busy && fresh;
+  if (started) rearFogStrobeSend(sbus, snap, sdlc, true);  // 立即发出第一帧（ON 相位）
+  return started;
+}
+
+// 滚轮手势：0x3C2 page1 按住右滚轮 + 左滚轮向下滚（见 lightingRearFogGesturePure）。
+// 仅在触发方式 = 滚轮手势时生效；每次触发走一段 20 下 / 100 ms 的突发。
+static void rearFogStrobeGestureObserve(uint8_t bus, uint32_t id, uint8_t dlc,
+                                        const uint8_t *data) {
+  rearFogStrobeLoadConfig();
+  if (rearFogStrobeConfig.trigger != REAR_FOG_TRIGGER_SCROLL) return;
+  if (id != 0x3C2u || dlc < 3u || !data) return;
+  if (bus != P4_BODY) return;
+  if (!lightingRearFogGesturePure(data, true)) return;
+  const uint32_t now = (uint32_t)millis();
+  bool fire = false;
+  portENTER_CRITICAL(&rearFogStrobeMux);
+  if (rearFogStrobeState.lastGestureMs == 0u ||
+      (uint32_t)(now - rearFogStrobeState.lastGestureMs) >= REAR_FOG_GESTURE_COOLDOWN_MS) {
+    rearFogStrobeState.lastGestureMs = now;
+    rearFogStrobeState.gestureCount++;
+    fire = true;
+  }
+  portEXIT_CRITICAL(&rearFogStrobeMux);
+  if (fire) rearFogStrobeStart(true);
 }
 
 // 周期任务：30 秒封顶、按 intervalMs 翻相位、整车帧断了就停。
@@ -212,22 +299,33 @@ static void rearFogStrobeTick() {
     rearFogStrobeStop(REAR_FOG_STOP_NO_FRAME);
     return;
   }
-  if ((uint32_t)(now - startedAt) >= REAR_FOG_MAX_MS) {
+  uint32_t maxMs = REAR_FOG_MAX_MS;
+  uint32_t burstLimit = 0;
+  uint8_t runTrigger = REAR_FOG_TRIGGER_MANUAL;
+  portENTER_CRITICAL(&rearFogStrobeMux);
+  maxMs = rearFogStrobeState.maxMs;
+  burstLimit = rearFogStrobeState.burstLimit;
+  runTrigger = rearFogStrobeState.runTrigger;
+  portEXIT_CRITICAL(&rearFogStrobeMux);
+  if ((uint32_t)(now - startedAt) >= maxMs) {
     rearFogStrobeStop(REAR_FOG_STOP_TIMEOUT);
     return;
   }
-  const uint16_t half = rearFogStrobeHalfPeriodMs();
+  const uint32_t half = runTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_HALF_MS
+                                                              : rearFogStrobeHalfPeriodMs();
   if ((uint32_t)(now - lastToggle) < half) return;
   uint8_t bus = 1;
   uint8_t dlc = 8;
   uint8_t snapshot[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   bool phase = false;
   bool needsSend = false;
-  const uint16_t halfPeriod = rearFogStrobeHalfPeriodMs();
+  bool burstDone = false;
+  const uint32_t halfPeriod = half;
   portENTER_CRITICAL(&rearFogStrobeMux);
   rearFogStrobeState.phaseOn = !rearFogStrobeState.phaseOn;
   rearFogStrobeState.lastToggleMs = now;
   if (rearFogStrobeState.phaseOn) rearFogStrobeState.pulses++;
+  else if (burstLimit > 0 && rearFogStrobeState.pulses >= burstLimit) burstDone = true;
   phase = rearFogStrobeState.phaseOn;
   bus = rearFogStrobeState.bus;
   dlc = rearFogStrobeState.templateDlc;
@@ -236,4 +334,5 @@ static void rearFogStrobeTick() {
   needsSend = (uint32_t)(now - rearFogStrobeState.lastSendMs) >= halfPeriod;
   portEXIT_CRITICAL(&rearFogStrobeMux);
   if (needsSend) rearFogStrobeSend(bus, snapshot, dlc, phase);
+  if (burstDone) rearFogStrobeStop(REAR_FOG_STOP_BURST);
 }

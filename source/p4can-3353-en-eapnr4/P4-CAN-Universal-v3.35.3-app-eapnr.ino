@@ -239,6 +239,7 @@ void setup() {
   serviceSettingsLoad();
   eapNrLoad();
   sruLoad();
+  rearFogStrobeLoadConfig();
   moduleSwitchLoad();
   rebootRecordBoot();
   wifiExtLoadPolicy();

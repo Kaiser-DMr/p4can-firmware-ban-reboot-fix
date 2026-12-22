@@ -381,6 +381,7 @@ static void p4CanDrainExtra() {
     tpmsObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     gearScrollObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdMs);
     lightingObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
+    rearFogStrobeGestureObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data);
     fsdSettingsObserve(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
     fsdSettingsExtra(frame,fsdEpoch,fsdMs);
     chinaRestoreEcho(frame.bus,frame.can_id,frame.can_dlc,frame.data,fsdEpoch,fsdMs);
@@ -525,6 +526,7 @@ static void canTaskNativeA(void* arg) {
         tpmsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         gearScrollObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,prefetchedRxMs[bi]);
         lightingObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
+        rearFogStrobeGestureObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data);
         fsdSettingsObserve(rxf.bus,rxf.can_id,rxf.can_dlc,rxf.data,countryRxEpoch,prefetchedRxMs[bi]);
         fsdSettingsExtra(rxf,countryRxEpoch,prefetchedRxMs[bi]);
       }
@@ -731,6 +733,7 @@ static void canTaskTwai(void* arg) {
         mux1StockClaimed = r79ProcessStockFrame(f, timingMux, r79FrameNowMs);
       }
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+      if(!f.extd && !f.rtr) rearFogStrobeGestureObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data);
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr && f.identifier==0x331u) eapNrObserve331(p4CanBusB(),f);
       if(!f.extd && !f.rtr) sruObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);

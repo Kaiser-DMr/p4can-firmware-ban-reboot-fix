@@ -2,7 +2,7 @@
 
 版本串：`v3.35.3-strobe1-eapnr7-batt2-sru1-all[-zh]`（在 sru1 基础上追加；以下 6 项都沿用
 [baicyber/P4can-No-Reboot](https://github.com/baicyber/P4can-No-Reboot) 的接口与字段名，
-P4CAN Companion **3.88 (113)** 的对应页面直接可用）。
+P4CAN Companion **3.89 (114)** 的对应页面直接可用）。
 **除主机测试 / 编译通过外，均未实车验证。**
 
 ## 1. 自动换挡 SmartShift（完整版）
@@ -86,3 +86,24 @@ P4CAN Companion **3.88 (113)** 的对应页面直接可用）。
   brakeBypass 门控、6 位滚轮差值/映射、0x3C2 page1 观察与消费）+ `tests/sru_host_test.cpp`，全部通过。
 - 四包编译通过，镜像内含新版本串与 `/api/feifan/gauge`、`/api/system/module-switch`、`/api/wifi/uplink` 等路由。
 - **未实车验证、未在带 C6 的硬件上验证 Wi-Fi 功能。**
+
+## 7. 固件网页与 App 的「无限召唤 / 后雾灯爆闪触发方式」UI
+
+- 固件网页（`dashboard_source.html` → `index_html.h`，中/英双份）：设置页新增两行入口
+  - **后雾灯爆闪**：触发方式下拉（0 手动 / 1 滚轮手势）、开始 / 停止按钮、剩余/总时长、
+    半周期 / 下数 / 成功 / 失败、模板与手势次数、上次结束原因；
+  - **无限距离召唤**：开关（带二次确认）、状态、目标 / 原厂 / 改写距离、0x309/0x3DB/0x3DC 计数、
+    已改写 / 跳过 / 心跳、失败 / 忙 / 自收丢弃。
+- App 3.89 (114)：
+  - 「功能」页无限距离召唤卡片增加内联开关（打开前确认弹窗），详情页开关保留；主线固件走
+    `/api/sru/*`，baicyber 固件走 `/api/feifan/status` 的 `sru` 段；
+  - 后雾灯爆闪页新增「触发方式」分段选择：手动 / 滚轮手势（按住右滚轮 + 左滚轮向下），显示手势次数。
+- 后雾灯爆闪触发方式（固件后端）：
+  - 新增 `GET/POST /api/rear-fog-strobe/config?trigger=0|1`，存 NVS `rfog/trigger`（默认 0）。
+  - `trigger=1` 时，CAN BODY 的 0x3C2 page1 满足「右滚轮按住（d1 bits5..4=2）+ 左滚轮向下（d2 六位有符号 < 0）」
+    触发一次突发：20 下、100 ms 半周期（约 3.9 s），带 500 ms 冷却；`trigger=0` 时忽略手势。
+  - 手动开始仍可用；开始瞬间立即发出第一帧 ON（不再等整车下一帧 0x273）。Stats 新增
+    `trigger`、`triggerName`、`runTrigger`、`gestureFlashes`、`gestureHalfMs`、`gestureCount`、`gestureMs`、`maxMs`，
+    `stopReason` 新增 `BURST_DONE`；`totalMs` 在滚轮手势模式下为 4000。
+  - **未实车验证**：0x3C2 手势字段沿用 baicyber 的已验证解码（page1 右滚轮按住 + 左滚轮向下），
+    但本固件的 0x3C2 用例需实车确认。

@@ -6890,47 +6890,65 @@ static void httpHeadlightStrobeStats() {
 
 // ==== 后雾灯爆闪：HTTP 接口 ====
 static String rearFogStrobeJson() {
-  const bool active = rearFogStrobeState.active;
+  rearFogStrobeLoadConfig();
+  RearFogStrobeState s;
+  portENTER_CRITICAL(&rearFogStrobeMux);
+  s = rearFogStrobeState;
+  portEXIT_CRITICAL(&rearFogStrobeMux);
+  const uint8_t cfgTrigger = rearFogStrobeConfig.trigger;
   const uint32_t now = (uint32_t)millis();
+  const uint32_t defaultMax = cfgTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_TOTAL_MS
+                                                                     : (uint32_t)REAR_FOG_MAX_MS;
+  const uint32_t activeMax = s.active ? s.maxMs : defaultMax;
   const uint32_t remaining =
-      active ? ((uint32_t)(now - rearFogStrobeState.startedAtMs) >= REAR_FOG_MAX_MS
-                    ? 0
-                    : (REAR_FOG_MAX_MS - (uint32_t)(now - rearFogStrobeState.startedAtMs)))
-             : 0;
-  const uint32_t frameAge = rearFogStrobeState.templateValid
-                                ? (uint32_t)(now - rearFogStrobeState.templateMs)
-                                : 0xFFFFFFFFu;
+      s.active ? ((uint32_t)(now - s.startedAtMs) >= activeMax
+                      ? 0
+                      : (activeMax - (uint32_t)(now - s.startedAtMs)))
+               : 0;
+  const uint32_t frameAge = s.templateValid ? (uint32_t)(now - s.templateMs) : 0xFFFFFFFFu;
+  const uint32_t intervalMs =
+      s.active ? (s.runTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_HALF_MS
+                                                          : (uint32_t)rearFogStrobeHalfPeriodMs())
+               : (uint32_t)rearFogStrobeHalfPeriodMs();
   String json;
   JsonWriterArduino jw(json);
   jw.boolean("ok", true);
-  jw.boolean("active", active);
+  jw.boolean("active", s.active);
   jw.u32("remainingMs", remaining);
-  jw.u32("totalMs", (uint32_t)REAR_FOG_MAX_MS);
-  jw.u32("intervalMs", (uint32_t)rearFogStrobeHalfPeriodMs());
-  jw.boolean("phaseOn", rearFogStrobeState.phaseOn);
-  jw.u32("pulses", rearFogStrobeState.pulses);
-  jw.u32("txOk", rearFogStrobeState.txOk);
-  jw.u32("txFail", rearFogStrobeState.txFail);
-  jw.boolean("stockFogOn", rearFogStrobeState.stockFogOn);
-  jw.boolean("templateValid", rearFogStrobeState.templateValid &&
-                                  frameAge <= REAR_FOG_TEMPLATE_TTL_MS);
-  jw.u32("frameAgeMs", frameAge == 0xFFFFFFFFu ? 0xFFFFFFFFu : frameAge);
+  jw.u32("totalMs", activeMax);
+  jw.u32("intervalMs", intervalMs);
+  jw.boolean("phaseOn", s.phaseOn);
+  jw.u32("pulses", s.pulses);
+  jw.u32("txOk", s.txOk);
+  jw.u32("txFail", s.txFail);
+  jw.boolean("stockFogOn", s.stockFogOn);
+  jw.boolean("templateValid", s.templateValid && frameAge <= REAR_FOG_TEMPLATE_TTL_MS);
+  jw.u32("frameAgeMs", frameAge);
   jw.boolean("setupMode", vehicleProfileSetupMode);
+  jw.u32("trigger", (uint32_t)cfgTrigger);
+  jw.string("triggerName", cfgTrigger == REAR_FOG_TRIGGER_SCROLL ? "SCROLL" : "MANUAL");
+  jw.u32("runTrigger", (uint32_t)s.runTrigger);
+  jw.u32("gestureFlashes", (uint32_t)REAR_FOG_GESTURE_FLASHES);
+  jw.u32("gestureHalfMs", (uint32_t)REAR_FOG_GESTURE_HALF_MS);
+  jw.u32("gestureCount", s.gestureCount);
+  jw.u32("gestureMs", s.lastGestureMs ? (uint32_t)(now - s.lastGestureMs) : 0xFFFFFFFFu);
+  jw.u32("maxMs", defaultMax);
   {
     char hex[20];
     snprintf(hex, sizeof(hex), "%02X%02X%02X%02X%02X%02X%02X%02X",
-             rearFogStrobeState.templateData[0], rearFogStrobeState.templateData[1],
-             rearFogStrobeState.templateData[2], rearFogStrobeState.templateData[3],
-             rearFogStrobeState.templateData[4], rearFogStrobeState.templateData[5],
-             rearFogStrobeState.templateData[6], rearFogStrobeState.templateData[7]);
+             s.templateData[0], s.templateData[1],
+             s.templateData[2], s.templateData[3],
+             s.templateData[4], s.templateData[5],
+             s.templateData[6], s.templateData[7]);
     jw.string("templateHex", hex);
-    jw.u32("bus", rearFogStrobeState.bus);
+    jw.u32("bus", s.bus);
   }
   const char *reason = "NONE";
-  switch (rearFogStrobeState.stopReason) {
+  switch (s.stopReason) {
     case REAR_FOG_STOP_USER: reason = "USER_STOP"; break;
     case REAR_FOG_STOP_TIMEOUT: reason = "TIMEOUT"; break;
     case REAR_FOG_STOP_NO_FRAME: reason = "NO_FRAME"; break;
+    case REAR_FOG_STOP_BURST: reason = "BURST_DONE"; break;
     default: break;
   }
   jw.string("stopReason", reason);
@@ -6942,12 +6960,35 @@ static void httpRearFogStrobeStats() {
   server.send(200, "application/json", rearFogStrobeJson());
 }
 
+static void httpRearFogStrobeConfig() {
+  rearFogStrobeLoadConfig();
+  if (server.method() != HTTP_POST) {
+    server.send(200, "application/json", rearFogStrobeJson());
+    return;
+  }
+  if (!server.hasArg("trigger")) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing-trigger\"}");
+    return;
+  }
+  const String value = server.arg("trigger");
+  if (value != "0" && value != "1") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid-trigger\"}");
+    return;
+  }
+  if (!rearFogStrobeSaveConfig((uint8_t)value.toInt())) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"save-failed\"}");
+    return;
+  }
+  server.send(200, "application/json", rearFogStrobeJson());
+}
+
 static void httpRearFogStrobeStart() {
   if (rearFogStrobeStart()) {
     server.send(200, "application/json", rearFogStrobeJson());
     return;
   }
-  const char *error = rearFogStrobeState.active ? "ALREADY_ACTIVE" : "NO_FRAME";
+  const bool active = rearFogStrobeIsActive();
+  const char *error = active ? "ALREADY_ACTIVE" : "NO_FRAME";
   server.send(409, "application/json",
               String("{\"ok\":false,\"error\":\"") + error + "\"}");
 }
@@ -7342,6 +7383,8 @@ static void webTask(void *arg) {
     server.on("/api/headlight-strobe/stop", HTTP_POST, httpHeadlightStrobeStop);
     server.on("/api/headlight-strobe/stats", HTTP_GET, httpHeadlightStrobeStats);
     server.on("/api/rear-fog-strobe/stats", HTTP_GET, httpRearFogStrobeStats);
+    server.on("/api/rear-fog-strobe/config", HTTP_GET, httpRearFogStrobeConfig);
+    server.on("/api/rear-fog-strobe/config", HTTP_POST, httpRearFogStrobeConfig);
     server.on("/api/rear-fog-strobe/start", HTTP_POST, httpRearFogStrobeStart);
     server.on("/api/rear-fog-strobe/stop", HTTP_POST, httpRearFogStrobeStop);
     server.on("/api/sru/stats", HTTP_GET, httpSruStats);

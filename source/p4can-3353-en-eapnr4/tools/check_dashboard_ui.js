@@ -49,6 +49,8 @@ const errors=[],requests=[],checks=[];page.on('pageerror',e=>errors.push(String(
 let downloadEvents=0;page.on('download',()=>downloadEvents++);
 let apControl={enabled:false,mode:0,delaySeconds:2,allowManualDriving:false,gateReason:'ALLOW'};
 let preheat={supported:true,enabled:false,active:true,blocked:true,blockedReason:'NO_TRIP_ID',tripId:'0x082',targetC:40,evalAgeMs:0,packSeen:true,packTempMinC:18,packTempMaxC:22,packTempAvgC:20,srcRaw:'00 00 00 00 00 00 00 00',srcAgeMs:20,txOk:0,replyTx:0,thModeAgeMs:0,thValveMode:1,thVitalsAgeMs:0,thPumpBatRpm:1200,thPumpPtRpm:900};
+let rearFog={ok:true,active:false,remainingMs:0,totalMs:30000,intervalMs:100,phaseOn:false,pulses:0,txOk:0,txFail:0,stockFogOn:false,templateValid:true,frameAgeMs:20,setupMode:false,templateHex:'0000000000000000',bus:1,stopReason:'NONE',trigger:0,triggerName:'MANUAL',runTrigger:0,gestureFlashes:20,gestureHalfMs:100,gestureCount:0,gestureMs:4294967295,maxMs:30000};
+let sru={ok:true,enabled:false,supported:true,carValid:true,carAgeMs:120,goalValid:true,goalM:12.5,stockM:12.5,outM:0,carGapMs:0,rx309:10,rx3db:8,rx3dc:2,modified:8,hb:20,skipped:0,txFail:0,txBusy:0,echo:3,carHex:'',inHex:'',outHex:'',goalHex:''};
 const inlineSettings={'/api/isa-suppression/config':{supported:true,enabled:false},'/api/driver-monitoring/config':{supported:true,enabled:false}};
 let heldStats=null;
 const holdStats=section=>new Promise(resolve=>{assert.equal(heldStats,null);heldStats={section,resolve}});
@@ -96,6 +98,10 @@ await page.route('**/*',async route=>{
   else if(p==='/api/r79/ap-control/stats'||p==='/api/r79/ap-control/update'){if(route.request().method()==='POST')apControl={...apControl,enabled:u.searchParams.get('enabled')==='1',mode:Number(u.searchParams.get('mode')),delaySeconds:Number(u.searchParams.get('delaySeconds'))};data=apControl;}
   else if(p==='/api/r79/timing/start')timing={...timing,session:1,active:true,count:8,elapsedMs:1000,driverErrorLost:3,driverSnapshotFailures:2,driverSequenceSaturated:true,driverImportPending:true};
   else if(p==='/api/r79/timing/stop')timing.active=false;
+  else if(p==='/api/rear-fog-strobe/stats'||p==='/api/rear-fog-strobe/config'){if(route.request().method()==='POST'&&u.searchParams.has('trigger'))rearFog.trigger=Number(u.searchParams.get('trigger'));data=rearFog;}
+  else if(p==='/api/rear-fog-strobe/start'){rearFog.active=true;rearFog.remainingMs=rearFog.totalMs;rearFog.pulses=1;data=rearFog;}
+  else if(p==='/api/rear-fog-strobe/stop'){rearFog.active=false;rearFog.remainingMs=0;rearFog.stopReason='USER_STOP';data=rearFog;}
+  else if(p==='/api/sru/stats'||p==='/api/sru/config'){if(route.request().method()==='POST'&&u.searchParams.has('enabled'))sru.enabled=u.searchParams.get('enabled')==='1';data=sru;}
   else if(p==='/api/r79/timing/csv')return route.fulfill({status:200,contentType:'text/csv',body:'session,event_seq,stage\n1,1,RX\n'});
   if(p.startsWith('/api/r79/timing/'))data=timing;
   return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
@@ -114,7 +120,7 @@ const assertPhysicalLabels=async(profileId,variant)=>{
  assert.deepEqual(await page.locator('#homeCanCard .homeBusRole').allTextContents(),expected,variant+' Home bus roles');
  for(const selector of ['#homeCanDetails','#panelCanGpio','#panelDiag'])assert.deepEqual(await page.locator(selector+' [data-can-role]').allTextContents(),expected,variant+' '+selector+' physical roles');
 };
-const settingsPanels=['panelNag','panelVisionControl','panelBlink','panelSummon','panelR79','panelCountry','panelTlssc','panelUlc','panelPedalMap','panelContinuousAp','panelApDriveProfile','panelWireless','panelCanGpio','panelDiag','panelOta'];
+const settingsPanels=['panelNag','panelVisionControl','panelBlink','panelSummon','panelR79','panelCountry','panelTlssc','panelUlc','panelPedalMap','panelContinuousAp','panelApDriveProfile','panelRearFog','panelSru','panelWireless','panelCanGpio','panelDiag','panelOta'];
 const diagnosticSections=['system','memory','wireless','ble','can1','can2','can3','recovery'];
 const settle=()=>page.evaluate(async()=>{await document.fonts.ready;await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))});
 const assertAccordion=async section=>{
