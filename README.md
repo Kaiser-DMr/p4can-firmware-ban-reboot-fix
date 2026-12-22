@@ -52,10 +52,10 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,620,208 | `47d04d2aa822` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,618,416 | `0c274b09cd21` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,615,152 | `8cb93a03db45` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,613,344 | `a82be4d5eb26` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,621,376 | `9b94ea4043c8` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,619,648 | `fa292fd53090` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,616,288 | `2bb0d85f2ee3` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,614,560 | `c81d10a54254` |
 
 上一版 `eapnr7-batt2-sru1`（只有 SRU，无后续 6 项）与 `eapnr7-batt2` 仍保留在同目录，回滚时用。
 
@@ -164,7 +164,7 @@ eapnr4 及以前「车端一发 `0x331` 就永久关窗」，同一上电周期�
 
 在 sru1 之上按 baicyber/P4can-No-Reboot 的接口补齐 6 项，App **3.89 (114)** 对应页面直接可用：
 
-- 固件网页新增「后雾灯爆闪」「无限距离召唤」面板（开关 / 触发方式 / 实时状态）；后雾灯爆闪支持**手动**与**滚轮手势**（按住右滚轮 + 左滚轮向下，20 次 × 100 ms）两种触发方式，`/api/rear-fog-strobe/config?trigger=0|1` 存 NVS。
+- 固件网页新增「后雾灯爆闪」「无限距离召唤」「功能开关」面板（开关 / 触发方式 / 实时状态）；后雾灯爆闪默认触发方式为**双击左滚轮**（0x3C2 page1 左滚轮按压位 ×2），可切到**手动**（仅 App / 网页按钮）；`/api/rear-fog-strobe/config?trigger=0|1` 存 NVS（0=双击左滚轮，1=手动）。
 
 | 功能 | 接口 | 说明 |
 |---|---|---|
@@ -341,7 +341,7 @@ read-only tyre pressure (`/api/feifan/gauge`, decodes `0x31F` and `0x219`); ESP3
 cancellable radio-off, restore on power-up, sleep when nobody connects); module switch (`/api/system/module-switch`,
 no vehicle-control TX when disabled, Park required); reboot record / boot diagnostics (`/api/system/reboot-record`,
 `/api/system/boot-diagnostics`). **New six items not validated on a car; Wi-Fi relay/power only compile-tested (no C6 board).**
-The firmware web dashboard also has **Rear Fog Strobe** (manual or scroll-wheel gesture trigger, `/api/rear-fog-strobe/config?trigger=0|1`) and **Unlimited Summon** panels with live status.
+The firmware web dashboard also has **Rear Fog Strobe** (default: double-press left scroll wheel; manual optional; `/api/rear-fog-strobe/config?trigger=0|1`), **Unlimited Summon** and **Feature Switch** (module master switch, `/api/system/module-switch`) panels with live status.
 See [`docs/固件扩展-sru1-all.md`](docs/固件扩展-sru1-all.md).
 
 **`eapnr4-batt2` does not include these changes — keep it for rollback only.** None of this has been validated on a car over a long period; only host tests pass so far.

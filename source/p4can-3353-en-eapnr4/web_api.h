@@ -6897,8 +6897,8 @@ static String rearFogStrobeJson() {
   portEXIT_CRITICAL(&rearFogStrobeMux);
   const uint8_t cfgTrigger = rearFogStrobeConfig.trigger;
   const uint32_t now = (uint32_t)millis();
-  const uint32_t defaultMax = cfgTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_TOTAL_MS
-                                                                     : (uint32_t)REAR_FOG_MAX_MS;
+  const uint32_t defaultMax = cfgTrigger == REAR_FOG_TRIGGER_DOUBLE_LEFT ? REAR_FOG_GESTURE_TOTAL_MS
+                                                                         : (uint32_t)REAR_FOG_MAX_MS;
   const uint32_t activeMax = s.active ? s.maxMs : defaultMax;
   const uint32_t remaining =
       s.active ? ((uint32_t)(now - s.startedAtMs) >= activeMax
@@ -6907,8 +6907,8 @@ static String rearFogStrobeJson() {
                : 0;
   const uint32_t frameAge = s.templateValid ? (uint32_t)(now - s.templateMs) : 0xFFFFFFFFu;
   const uint32_t intervalMs =
-      s.active ? (s.runTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_HALF_MS
-                                                          : (uint32_t)rearFogStrobeHalfPeriodMs())
+      s.active ? (s.runTrigger == REAR_FOG_TRIGGER_DOUBLE_LEFT ? REAR_FOG_GESTURE_HALF_MS
+                                                               : (uint32_t)rearFogStrobeHalfPeriodMs())
                : (uint32_t)rearFogStrobeHalfPeriodMs();
   String json;
   JsonWriterArduino jw(json);
@@ -6926,7 +6926,7 @@ static String rearFogStrobeJson() {
   jw.u32("frameAgeMs", frameAge);
   jw.boolean("setupMode", vehicleProfileSetupMode);
   jw.u32("trigger", (uint32_t)cfgTrigger);
-  jw.string("triggerName", cfgTrigger == REAR_FOG_TRIGGER_SCROLL ? "SCROLL" : "MANUAL");
+  jw.string("triggerName", cfgTrigger == REAR_FOG_TRIGGER_DOUBLE_LEFT ? "DOUBLE_LEFT" : "MANUAL");
   jw.u32("runTrigger", (uint32_t)s.runTrigger);
   jw.u32("gestureFlashes", (uint32_t)REAR_FOG_GESTURE_FLASHES);
   jw.u32("gestureHalfMs", (uint32_t)REAR_FOG_GESTURE_HALF_MS);

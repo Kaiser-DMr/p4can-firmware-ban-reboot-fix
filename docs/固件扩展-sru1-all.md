@@ -117,3 +117,16 @@ P4CAN Companion **3.89 (114)** 的对应页面直接可用）。
 - 四包重编并更新 SHA256SUMS；`sru_host_test` 全过。
 - 注意：中国区 Tesla App 的 0–15 m 是 App 侧手机定位圈（超出后 App 停发指令）；本修订只保证车端改写链路
   在地库/召唤队列压力下不再哑火。App 侧 15 m 圈无法通过 CAN 改写解除。
+
+## 9. 2026-12-22 调整：后雾灯触发方式改为「双击左滚轮」+ 网页增加「功能开关」
+
+- **后雾灯爆闪触发方式**（`rfog/trigger`，配置版本 `rfog/ver=2`）：
+  - `0` = **双击左滚轮（默认）**：0x3C2 page1 的 `swcLeftPressed`（byte0 bits 5..6，2=ON）在 700 ms 内两次 ON 上升沿；
+    空闲时启动 20 下 × 100 ms 半周期突发，爆闪中再双击一次立即停止（`USER_STOP`）。
+  - `1` = 手动：仅 App / 网页「开始爆闪」按钮；该按钮在任何模式下都可用。
+  - 旧版 `rfog`（无 `ver` 键或 `ver<2`）升级后自动采用双击左滚轮；保存配置时写入 `ver=2`。
+  - Stats：`trigger` 0/1，`triggerName` `"DOUBLE_LEFT"` / `"MANUAL"`，`runTrigger` 0=双击手势 / 1=手动。
+- **网页「功能开关」（模块总开关）**：设置页「系统」分组新增入口 + 面板，调用
+  `GET/POST /api/system/module-switch`（`enabled=0|1`）；停用前二次确认，非 P 挡后端返回 409 `park-required`。
+- App 3.90 (115)：后雾灯页触发方式改为「双击左滚轮 / 手动」；系统页「功能开关」与网页同步命名。
+- 四包重编并更新 `firmware/SHA256SUMS.txt` / README 表格。

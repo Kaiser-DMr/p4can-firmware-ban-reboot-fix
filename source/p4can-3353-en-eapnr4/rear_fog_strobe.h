@@ -12,13 +12,13 @@
 //
 // 单次最长 30 秒；间隔沿用「前大灯爆闪」的 intervalMs（默认 100 ms）。
 //
-// 触发方式（NVS rfog/trigger，默认 0）：
-//   0 = 手动：App / 网页按钮调用 /api/rear-fog-strobe/start。
-//   1 = 滚轮手势（借鉴 baicyber/P4can-No-Reboot）：0x3C2 page1 按住右滚轮 +
-//       左滚轮向下滚，触发一次 20 下、100 ms 半周期的突发（约 3.9 秒）。手动按钮仍可用。
+// 触发方式（NVS rfog/trigger，配置版本 2，默认 0）：
+//   0 = 双击左滚轮（默认，对齐 baicyber）：0x3C2 page1 的 swcLeftPressed（bits 5|2）
+//       在 700 ms 内连按两次（ON 上升沿 ×2），触发一次 20 下、100 ms 半周期的突发
+//       （约 3.9 秒）；爆闪中再双击一次立即停止。
+//   1 = 手动：仅 App / 网页按钮调用 /api/rear-fog-strobe/start（手动按钮任何模式都可用）。
 
 #pragma once
-#include "lighting/lighting_reference_pure.h"
 
 static constexpr uint16_t REAR_FOG_FRAME_ID = 0x273;
 static constexpr uint8_t REAR_FOG_BIT_BYTE = 2;
@@ -41,9 +41,11 @@ enum RearFogStopReason : uint8_t {
 };
 
 enum RearFogTriggerMode : uint8_t {
-  REAR_FOG_TRIGGER_MANUAL = 0,
-  REAR_FOG_TRIGGER_SCROLL = 1,
+  REAR_FOG_TRIGGER_DOUBLE_LEFT = 0,  // 双击左滚轮（默认）
+  REAR_FOG_TRIGGER_MANUAL = 1,       // 仅手动（App / 网页按钮）
 };
+static constexpr uint8_t REAR_FOG_CFG_VER = 2;
+static constexpr uint32_t REAR_FOG_DOUBLE_PRESS_MS = 700;  // 两次按压上升沿的最大间隔
 
 struct RearFogStrobeConfig {
   uint8_t trigger;
@@ -74,28 +76,40 @@ struct RearFogStrobeState {
 
 static portMUX_TYPE rearFogStrobeMux = portMUX_INITIALIZER_UNLOCKED;
 static RearFogStrobeState rearFogStrobeState;
-static RearFogStrobeConfig rearFogStrobeConfig = {REAR_FOG_TRIGGER_MANUAL};
+static RearFogStrobeConfig rearFogStrobeConfig = {REAR_FOG_TRIGGER_DOUBLE_LEFT};
 static bool rearFogStrobeConfigLoaded = false;
+// 左滚轮双击检测（0x3C2 page1 swcLeftPressed：0 SNA / 1 OFF / 2 ON）
+static uint8_t rearFogPrevLeftPressed = 0xFF;  // 0xFF = 未知
+static uint8_t rearFogPressCount = 0;
+static uint32_t rearFogFirstPressMs = 0;
 
 static void rearFogStrobeLoadConfig() {
   if (rearFogStrobeConfigLoaded) return;
   Preferences p;
   if (p.begin("rfog", true)) {
+    const uint8_t ver = p.getUChar("ver", 0);
     const uint8_t t = p.getUChar("trigger", 0);
-    rearFogStrobeConfig.trigger = (t == REAR_FOG_TRIGGER_SCROLL) ? REAR_FOG_TRIGGER_SCROLL
-                                                                 : REAR_FOG_TRIGGER_MANUAL;
+    if (ver < REAR_FOG_CFG_VER) {
+      // 旧版 0=手动 / 1=旧滚轮手势：升级后统一改为默认「双击左滚轮」。
+      rearFogStrobeConfig.trigger = REAR_FOG_TRIGGER_DOUBLE_LEFT;
+    } else {
+      rearFogStrobeConfig.trigger = (t == REAR_FOG_TRIGGER_MANUAL) ? REAR_FOG_TRIGGER_MANUAL
+                                                                   : REAR_FOG_TRIGGER_DOUBLE_LEFT;
+    }
     p.end();
   }
   rearFogStrobeConfigLoaded = true;
 }
 
 static bool rearFogStrobeSaveConfig(uint8_t trigger) {
-  if (trigger != REAR_FOG_TRIGGER_MANUAL && trigger != REAR_FOG_TRIGGER_SCROLL) return false;
+  if (trigger != REAR_FOG_TRIGGER_MANUAL && trigger != REAR_FOG_TRIGGER_DOUBLE_LEFT) return false;
   Preferences p;
   if (!p.begin("rfog", false)) return false;
   const size_t n = p.putUChar("trigger", trigger);
+  const size_t v = p.putUChar("ver", REAR_FOG_CFG_VER);
   p.end();
   if (n != 1) return false;
+  (void)v;
   rearFogStrobeConfig.trigger = trigger;
   rearFogStrobeConfigLoaded = true;
   return true;
@@ -241,7 +255,7 @@ static bool rearFogStrobeStart(bool byGesture = false) {
     rearFogStrobeState.txOk = 0;
     rearFogStrobeState.txFail = 0;
     rearFogStrobeState.stopReason = REAR_FOG_STOP_NONE;
-    rearFogStrobeState.runTrigger = byGesture ? REAR_FOG_TRIGGER_SCROLL : REAR_FOG_TRIGGER_MANUAL;
+    rearFogStrobeState.runTrigger = byGesture ? REAR_FOG_TRIGGER_DOUBLE_LEFT : REAR_FOG_TRIGGER_MANUAL;
     rearFogStrobeState.maxMs = byGesture ? REAR_FOG_GESTURE_TOTAL_MS : REAR_FOG_MAX_MS;
     rearFogStrobeState.burstLimit = byGesture ? REAR_FOG_GESTURE_FLASHES : 0;
     sbus = rearFogStrobeState.bus;
@@ -254,26 +268,42 @@ static bool rearFogStrobeStart(bool byGesture = false) {
   return started;
 }
 
-// 滚轮手势：0x3C2 page1 按住右滚轮 + 左滚轮向下滚（见 lightingRearFogGesturePure）。
-// 仅在触发方式 = 滚轮手势时生效；每次触发走一段 20 下 / 100 ms 的突发。
+// 左滚轮双击手势：0x3C2 page1 swcLeftPressed bits 5|2（0=SNA/1=OFF/2=ON）。
+// 700 ms 内两次 ON 上升沿：空闲时启动 20 下 × 100 ms 突发；爆闪中再双击则立即停止。
+// 只在触发方式 = 双击左滚轮（0）时生效；手动按钮在任何模式都可用。
 static void rearFogStrobeGestureObserve(uint8_t bus, uint32_t id, uint8_t dlc,
                                         const uint8_t *data) {
   rearFogStrobeLoadConfig();
-  if (rearFogStrobeConfig.trigger != REAR_FOG_TRIGGER_SCROLL) return;
   if (id != 0x3C2u || dlc < 3u || !data) return;
+  if ((data[0] & 0x01u) == 0u) return;   // 只要 page 1
+  const uint8_t lp = (uint8_t)((data[0] >> 5) & 0x03u);
+  if (lp > 2u) return;                   // 0=SNA 不更新边沿状态
+  if (rearFogStrobeConfig.trigger != REAR_FOG_TRIGGER_DOUBLE_LEFT) {
+    rearFogPrevLeftPressed = lp;
+    rearFogPressCount = 0;
+    return;
+  }
   if (bus != P4_BODY) return;
-  if (!lightingRearFogGesturePure(data, true)) return;
   const uint32_t now = (uint32_t)millis();
   bool fire = false;
+  bool stop = false;
   portENTER_CRITICAL(&rearFogStrobeMux);
-  if (rearFogStrobeState.lastGestureMs == 0u ||
-      (uint32_t)(now - rearFogStrobeState.lastGestureMs) >= REAR_FOG_GESTURE_COOLDOWN_MS) {
-    rearFogStrobeState.lastGestureMs = now;
-    rearFogStrobeState.gestureCount++;
-    fire = true;
+  const bool wasPressed = (rearFogPrevLeftPressed == 2u);
+  rearFogPrevLeftPressed = lp;
+  if (lp == 2u && !wasPressed) {  // 按下的上升沿
+    if (rearFogPressCount > 0 &&
+        (uint32_t)(now - rearFogFirstPressMs) <= REAR_FOG_DOUBLE_PRESS_MS) {
+      rearFogPressCount = 0;
+      if (rearFogStrobeState.active) stop = true;
+      else { fire = true; rearFogStrobeState.gestureCount++; }
+    } else {
+      rearFogPressCount = 1;
+      rearFogFirstPressMs = now;
+    }
   }
   portEXIT_CRITICAL(&rearFogStrobeMux);
-  if (fire) rearFogStrobeStart(true);
+  if (stop) rearFogStrobeStop(REAR_FOG_STOP_USER);
+  else if (fire) rearFogStrobeStart(true);
 }
 
 // 周期任务：30 秒封顶、按 intervalMs 翻相位、整车帧断了就停。
@@ -311,8 +341,8 @@ static void rearFogStrobeTick() {
     rearFogStrobeStop(REAR_FOG_STOP_TIMEOUT);
     return;
   }
-  const uint32_t half = runTrigger == REAR_FOG_TRIGGER_SCROLL ? REAR_FOG_GESTURE_HALF_MS
-                                                              : rearFogStrobeHalfPeriodMs();
+  const uint32_t half = runTrigger == REAR_FOG_TRIGGER_DOUBLE_LEFT ? REAR_FOG_GESTURE_HALF_MS
+                                                                    : rearFogStrobeHalfPeriodMs();
   if ((uint32_t)(now - lastToggle) < half) return;
   uint8_t bus = 1;
   uint8_t dlc = 8;
