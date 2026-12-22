@@ -97,12 +97,15 @@ static inline bool sruCoordsSane(int32_t latE6, int32_t lonE6) {
   return true;
 }
 
-// 车坐标帧可用：精度位不是 SNA，且坐标在合法范围内（非 (0,0)）。
+// 车坐标帧可用：只看坐标是否在合法范围内（非 (0,0)、lat/lon 不越界）。
+// bits 57..63 的「精度 / SNA」位不参与可用性判断：实车停在地库/室内时该字段
+// 可能长期为 127(SNA) 或异常值，但 0x309 里的 lat/lon 仍是可用的最后定位；
+// 之前要求精度位 != 127 会让整个 SRU 直接停摆（skipped 涨、modified 不涨）。
 static inline bool sruCarFixUsable(const uint8_t *d) {
   int32_t lat = 0, lon = 0;
   if (!d) return false;
   sruDecodeLatLon(d, lat, lon);
-  return sruTop7(d) != 127u && sruCoordsSane(lat, lon);
+  return sruCoordsSane(lat, lon);
 }
 
 // 把 stock（原厂 0x3DB）里的 lat/lon 两段换成 car（0x309）的；byte7 的精度位保留 stock。
@@ -167,6 +170,7 @@ static bool sruLastTxValid = false;
 static uint32_t sruRx309 = 0, sruRx3db = 0, sruRx3dc = 0;
 static uint32_t sruModified = 0, sruHeartbeat = 0, sruSkipped = 0;
 static uint32_t sruTxFail = 0, sruTxBusy = 0, sruEcho = 0;
+static uint32_t sruCarBad = 0;   // 0x309 坐标不合法（(0,0)/越界）被忽略的帧数
 
 // 只有 CAN B = CHASSIS 的布线（标准 3 / Y）才能改写 CHASSIS 上的 0x3DB。
 static inline bool sruSupportedNow() { return p4CanBusB() == P4_CHASSIS; }
@@ -186,6 +190,7 @@ static void sruResetRuntimeLocked() {
   sruRx309 = 0; sruRx3db = 0; sruRx3dc = 0;
   sruModified = 0; sruHeartbeat = 0; sruSkipped = 0;
   sruTxFail = 0; sruTxBusy = 0; sruEcho = 0;
+  sruCarBad = 0;
 }
 
 static void sruLoad() {
@@ -211,6 +216,15 @@ static bool sruSetEnabled(bool on, const char *&note) {
   return true;
 }
 
+// 0x3DB 本身就是召唤帧：summon 期间不要按「非召唤流量」的 6 帧上限被挡掉。
+// 先走原准入；被拒时只在 TX 队列还有余量（<14/16）时放行，仍给 R79 留出两格。
+static bool sruAdmissionOpen() {
+  if (twaiNonSummonAdmissionOpen()) return true;
+  twai_status_info_t st = {};
+  if (!twaiReadQueueStatus(&st)) return false;
+  return st.msgs_to_tx < 14u;
+}
+
 // 发一帧改写后的 0x3DB。返回 ESP_OK = 已送进 TWAI 发送队列；
 // ESP_ERR_INVALID_STATE = 闸门关闭（不计失败）；其余算失败/忙。
 static esp_err_t sruTransmit(const uint8_t *bytes, uint32_t now) {
@@ -232,7 +246,7 @@ static esp_err_t sruTransmit(const uint8_t *bytes, uint32_t now) {
 
   esp_err_t err = ESP_ERR_INVALID_STATE;
   if (sruEnabled && sruSupportedNow() && !canTxAdministrativeHold && !canUsbPassive() &&
-      p4CanAllRunning() && epoch == canTxBarrierState.epoch && twaiNonSummonAdmissionOpen()) {
+      p4CanAllRunning() && epoch == canTxBarrierState.epoch && sruAdmissionOpen()) {
     err = p4CanSendFrame(&out);
   }
   xSemaphoreGive(canTxBarrierMutex);
@@ -258,15 +272,20 @@ static void sruObserve(uint8_t bus, uint32_t id, uint8_t dlc, const uint8_t *dat
   if (!sruSupportedNow()) return;
 
   if (id == SRU_ID_CAR) {
-    int32_t lat = 0, lon = 0;
-    sruDecodeLatLon(data, lat, lon);
-    const bool sane = sruCarFixUsable(data);
+    // 只缓存坐标合法的 0x309：遇到 (0,0)/越界帧不覆盖上一帧可用定位
+    // （与 CARyanChan / Victor 固件一致，地库/室内丢失定位时仍能继续改写）。
+    if (!sruCarFixUsable(data)) {
+      portENTER_CRITICAL(&sruMux);
+      sruCarBad++;
+      portEXIT_CRITICAL(&sruMux);
+      return;
+    }
     portENTER_CRITICAL(&sruMux);
     if (sruCarHave) sruCarGapMs = (uint32_t)(ms - sruCarMs);
     memcpy(sruCarRaw, data, SRU_DLC);
     sruCarMs = ms;
     sruCarHave = true;
-    sruCarSane = sane;
+    sruCarSane = true;
     sruRx309++;
     portEXIT_CRITICAL(&sruMux);
     return;
@@ -356,6 +375,7 @@ struct SruStatusSnapshot {
   double goalM, stockM, outM;  // 米；< 0 表示未知
   uint32_t rx309, rx3db, rx3dc;
   uint32_t modified, hb, skipped, txFail, txBusy, echo;
+  uint32_t carBad;
   bool carHave, stockHave, outHave, goalHave;
   uint8_t carRaw[SRU_DLC], stockRaw[SRU_DLC], outRaw[SRU_DLC], goalRaw[SRU_DLC];
 };
@@ -379,6 +399,7 @@ static void sruSnapshot(uint32_t now, SruStatusSnapshot &out) {
   out.rx309 = sruRx309; out.rx3db = sruRx3db; out.rx3dc = sruRx3dc;
   out.modified = sruModified; out.hb = sruHeartbeat; out.skipped = sruSkipped;
   out.txFail = sruTxFail; out.txBusy = sruTxBusy; out.echo = sruEcho;
+  out.carBad = sruCarBad;
   portEXIT_CRITICAL(&sruMux);
   out.supported = sruSupportedNow();
 

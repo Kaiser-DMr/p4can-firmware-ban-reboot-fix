@@ -91,3 +91,19 @@ curl -X POST "http://192.168.4.1/api/sru/config?enabled=0"   # 关
 - 原厂 `0x3DB` 是否在召唤时才有、周期是不是 1 s、`UI_gpsAccuracy` 的 SNA 约定，都来自公开 DBC 资料，没有实车抓包对照。
 - 车上 TBD：`0x3DB` 注入后车机是否真的采信，以及一级 35 m 断点是否消失（baicyber README 说约 35 m 断一次、再点召唤可继续）。
 - 自收帧过滤依赖「内容 + 250 ms 窗」；如果手机真的紧贴车（原厂坐标与车坐标相同），该帧可能被误当自收帧——不影响心跳（心跳本来就用相同字节补发）。
+
+## 2026-12-22 修订：对齐 Victor/CARyanChan 的两处关键差异
+
+实车仍 15 m 停车的排查中，对照 [VictorHall6055/P4can-universal-noreboot-plus](https://github.com/VictorHall6055/P4can-universal-noreboot-plus)
+（其内嵌网页与固件里的 `/api/summon-range/*` 同样只做 0x309→0x3DB + 10 Hz 心跳）以及
+[CARyanChan/P4can-universal-noreboot](https://github.com/CARyanChan/P4can-universal-noreboot) 的源码，修正了本固件两处
+比它们更严格、实车会导致完全改写的差异：
+
+1. **不再用 bits 57..63 的「精度/SNA」位否决 0x309**：车辆停在地库/室内时该字段可能长期为 127(SNA) 或异常值，
+   但 0x309 的 lat/lon 仍可用。现在只看坐标是否合法（非 (0,0)、lat ±90°、lon ±180°）。
+2. **非法 0x309 不再覆盖上一帧有效定位**：遇到 (0,0)/越界帧只累加 `bad309` 并忽略，保留上次有效坐标与时间；
+   之前会把缓存冲掉并让 `carValid=false`，之后所有 0x3DB 都记 `skipped`、不再改写。
+3. **召唤期间 0x3DB 不再被「非召唤」6 帧上限挡掉**：`sruAdmissionOpen()` 在原准入被拒时，只要 TX 队列
+   `< 14/16` 就放行（仍给 R79 留两格），避免 READY/ACTIVE 期间心跳发不出去。
+
+状态 JSON 新增 `bad309`（被忽略的非法 0x309 帧数）。测试 `tests/sru_host_test.cpp` 已同步更新并全部通过。

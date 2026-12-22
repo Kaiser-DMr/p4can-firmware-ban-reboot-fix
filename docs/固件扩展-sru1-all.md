@@ -107,3 +107,13 @@ P4CAN Companion **3.89 (114)** 的对应页面直接可用）。
     `stopReason` 新增 `BURST_DONE`；`totalMs` 在滚轮手势模式下为 4000。
   - **未实车验证**：0x3C2 手势字段沿用 baicyber 的已验证解码（page1 右滚轮按住 + 左滚轮向下），
     但本固件的 0x3C2 用例需实车确认。
+
+## 8. 2026-12-22 修订：SRU 实车排查
+
+对照 VictorHall6055/P4can-universal-noreboot-plus 与 CARyanChan/P4can-universal-noreboot：
+- 0x309 的精度/SNA 位不再参与可用性判断（地库/室内 127=SNA 仍可改写）；
+- 非法 0x309（(0,0)/越界）不覆盖上次有效坐标，计数 `bad309`；
+- summon READY/ACTIVE 时 0x3DB 不再受非召唤 6 帧队列上限限制（队列 <14 即放行，给 R79 留 2 格）。
+- 四包重编并更新 SHA256SUMS；`sru_host_test` 全过。
+- 注意：中国区 Tesla App 的 0–15 m 是 App 侧手机定位圈（超出后 App 停发指令）；本修订只保证车端改写链路
+  在地库/召唤队列压力下不再哑火。App 侧 15 m 圈无法通过 CAN 改写解除。

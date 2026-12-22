@@ -7041,6 +7041,7 @@ static String sruJson() {
   jw.u32("txFail", s.txFail);
   jw.u32("txBusy", s.txBusy);
   jw.u32("echo", s.echo);
+  jw.u32("bad309", s.carBad);
   char hex[SRU_DLC * 2 + 1];
   sruHexString(s.carHave, s.carRaw, hex);     jw.string("carHex", hex);
   sruHexString(s.stockHave, s.stockRaw, hex); jw.string("inHex", hex);

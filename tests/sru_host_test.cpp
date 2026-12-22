@@ -46,6 +46,12 @@ static uint32_t canTxEpochSnapshot() { return g_epoch; }
 struct { uint32_t epoch = 7; } canTxBarrierState;
 static bool g_admission = true;
 static bool twaiNonSummonAdmissionOpen() { return g_admission; }
+struct twai_status_info_t { uint32_t msgs_to_tx = 0; };
+static uint32_t g_queueTx = 0;
+static bool twaiReadQueueStatus(twai_status_info_t *out = nullptr) {
+  if (out) out->msgs_to_tx = g_queueTx;
+  return true;
+}
 
 struct CanFrame { uint8_t bus = 0; uint32_t can_id = 0; uint8_t can_dlc = 0; uint8_t data[8] = {}; };
 static esp_err_t g_sendErr = ESP_OK;
@@ -74,7 +80,7 @@ static void putLatLon(uint8_t *d, int32_t latE6, int32_t lonE6, uint8_t top7) {
 static void boot() {
   g_nvsb.clear();
   g_sent = 0; g_ms = 1000; g_busB = P4_CHASSIS; g_sendErr = ESP_OK; g_epoch = 7; canTxBarrierState.epoch = 7;
-  g_allRunning = true; g_admission = true; twaiReady = true; canTxAdministrativeHold = false;
+  g_allRunning = true; g_admission = true; g_queueTx = 0; twaiReady = true; canTxAdministrativeHold = false;
   // 模拟冷启动：静态状态清零（直接走模块的重置函数）
   portENTER_CRITICAL(&sruMux);
   sruResetRuntimeLocked();
@@ -121,7 +127,7 @@ int main() {
   CHECK(bytesMatch, "byte0..6 与 0x309 一致");
   uint8_t car127[8];
   putLatLon(car127, 37394800, -122150300, 127);
-  CHECK(!sruCarFixUsable(car127), "精度 127(SNA) 不算有效定位");
+  CHECK(sruCarFixUsable(car127), "精度 127(SNA) 但坐标合法仍视为可用");
   uint8_t zero[8] = {};
   CHECK(!sruCarFixUsable(zero), "(0,0) 不算有效定位");
   uint8_t oob[8];
@@ -213,29 +219,35 @@ int main() {
   for (int i = 0; i < 50; ++i) { g_ms += 10; sruTick(); }
   CHECK(g_sent == sentAfterSkip, "车坐标过期时不发心跳");
 
-  puts("I: 无效车坐标（SNA / 0,0）不得当有效数据");
+  puts("I: 车坐标可用性（精度 SNA 仍可用；非法坐标忽略且不覆盖上次有效定位）");
   boot(); makeFrames(); sruSetEnabled(true, note);
   g_ms = 5000; sruObserve(P4_CHASSIS, 0x309, 8, car127, g_ms);
   g_ms = 5050; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
-  CHECK(g_sent == 0 && snap().carValid == false && snap().skipped == 1, "精度 SNA 的 0x309 被忽略");
+  CHECK(g_sent == 1 && snap().carValid == true && snap().modified == 1,
+        "精度 SNA 的 0x309 仍用于改写（地库/室内常见）");
   g_ms = 5100; sruObserve(P4_CHASSIS, 0x309, 8, zero, g_ms);
   g_ms = 5150; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
-  CHECK(g_sent == 0 && snap().skipped == 2, "(0,0) 的 0x309 被忽略");
+  CHECK(g_sent == 2 && snap().carValid == true && snap().carBad == 1,
+        "(0,0) 的 0x309 被忽略并保留上次有效定位");
 
   puts("J: 闸门关闭 / 发送失败计数");
   boot(); makeFrames(); sruSetEnabled(true, note);
   g_ms = 6000; sruObserve(P4_CHASSIS, 0x309, 8, g_car, g_ms);
-  g_admission = false;
+  g_admission = false; g_queueTx = 15;
   g_ms = 6100; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
   s = snap();
-  CHECK(g_sent == 0 && s.modified == 0, "summon 准入关闭时不发");
-  g_admission = true; g_sendErr = ESP_FAIL;
+  CHECK(g_sent == 0 && s.modified == 0, "非召唤准入关闭且 TX 队列无空间时不发");
+  g_queueTx = 8;  // summon 期间非召唤上限 6，但队列仍有空间
+  g_ms = 6150; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
+  s = snap();
+  CHECK(g_sent == 1 && s.modified == 1, "summon 期间队列有空间时 0x3DB 仍放行");
+  g_admission = true; g_queueTx = 0; g_sendErr = ESP_FAIL;
   g_ms = 6200; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
   s = snap();
-  CHECK(s.modified == 0 && s.txFail == 1, "发送失败计入 txFail");
+  CHECK(s.modified == 1 && s.txFail == 1, "发送失败计入 txFail");
   g_sendErr = ESP_OK;
   g_ms = 6300; sruObserve(P4_CHASSIS, 0x3DB, 8, g_phone, g_ms);
-  CHECK(snap().modified == 1 && g_sent == 1, "闸门恢复后能发");
+  CHECK(snap().modified == 2 && g_sent == 2, "闸门恢复后能发");
 
   puts("K: 目标点 0x3DC 距离");
   g_ms = 6500; sruObserve(P4_CHASSIS, 0x309, 8, g_car, g_ms);

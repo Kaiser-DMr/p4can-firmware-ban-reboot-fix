@@ -52,10 +52,10 @@ T2CAN（LilyGO T-2Can）另有一版：上游 3.30.3 + 电池电量与健康度�
 
 | 文件 | 芯片 | 语言 | 大小 | SHA-256（前 12 位） |
 |---|---|---|---|---|
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,620,096 | `ab6fde28abf3` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,618,304 | `f9b58b44ccdd` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,615,040 | `ee2a2b6fa925` |
-| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,613,232 | `c1ba4860909f` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV3.X.bin) | P4 **v3.x** | 中文 | 1,620,208 | `47d04d2aa822` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-zh-OTA-REV1.X.bin) | P4 **v1.x** | 中文 | 1,618,416 | `0c274b09cd21` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV3.X.bin) | P4 **v3.x** | English | 1,615,152 | `8cb93a03db45` |
+| [`P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin`](firmware/P4CAN-v3.35.3-eapnr7-batt2-sru1-all-OTA-REV1.X.bin) | P4 **v1.x** | English | 1,613,344 | `a82be4d5eb26` |
 
 上一版 `eapnr7-batt2-sru1`（只有 SRU，无后续 6 项）与 `eapnr7-batt2` 仍保留在同目录，回滚时用。
 
