@@ -1,8 +1,7 @@
 // 远光灯手势判定离线测试（不需要硬件）
-//   c++ -std=c++17 -w -I. -I../../P4CAN-Companion/build/firmware-build/P4-CAN-Universal-v3.35.3-zh \
-//       strobe_gesture_host_test.cpp -o /tmp/g && /tmp/g
+//   cd tests && c++ -std=c++17 -w strobe_gesture_host_test.cpp -o /tmp/g && /tmp/g
 #include <cstdio>
-#include "headlight_strobe_gesture_pure.h"
+#include "../source/p4can-3353-zh-eapnr4/headlight_strobe_gesture_pure.h"
 
 static int fails = 0;
 static void CHECK(bool ok, const char *msg) {

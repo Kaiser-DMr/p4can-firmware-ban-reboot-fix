@@ -1,5 +1,5 @@
 // 无拨杆车型远光爆闪：合成 0x249 帧的离线校验（不需要硬件）
-//   c++ -std=c++17 -w -I. stalkless_strobe_host_test.cpp -o /tmp/s && /tmp/s
+//   cd tests && c++ -std=c++17 -w stalkless_strobe_host_test.cpp -o /tmp/s && /tmp/s
 //
 // 校验点：
 //   1) 全 0 基帧 + 高灯 PULL 出来的帧，CRC 能被同一模型重新算出
@@ -8,7 +8,7 @@
 //   4) 有真帧时保持模板的转向位，只覆盖高灯半字节
 #include <cstdio>
 #include <cstring>
-#include "auto_blinker_pure.h"
+#include "../source/p4can-3353-zh-eapnr4/auto_blinker_pure.h"
 
 static int fails = 0;
 static void CHECK(bool ok, const char *msg) {

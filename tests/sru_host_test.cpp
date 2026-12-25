@@ -23,6 +23,7 @@ struct Preferences {
   bool begin(const char *, bool) { return true; }
   void end() {}
   bool getBool(const char *k, bool d) { return g_nvsb.count(k) ? g_nvsb[k] : d; }
+  bool isKey(const char *k) { return g_nvsb.count(k) != 0; }
   size_t putBool(const char *k, bool v) { g_nvsb[k] = v; return 1; }
 };
 
@@ -62,7 +63,7 @@ static esp_err_t p4CanSendFrame(const CanFrame *f) {
   g_sent++; g_lastSent = *f; return ESP_OK;
 }
 
-#include "../source/p4can-3353-zh-eapnr4/summon_range_unlock.h"
+#include "../source/p4can-3390-eapnr/summon_range_unlock.h"
 
 // ---- helpers ----
 static int fails = 0;

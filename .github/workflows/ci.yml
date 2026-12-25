@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify firmware SHA256SUMS
+        working-directory: firmware
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: v3.39.0 host tests
+        run: |
+          set -e
+          cd source/p4can-3390-eapnr
+          c++ -std=c++17 -Wall -Wextra -o /tmp/t_battery_pure tests/test_battery_pure.cpp && /tmp/t_battery_pure
+          c++ -std=c++17 -Wall -Wextra -o /tmp/t_battery_runtime tests/test_battery_runtime.cpp && /tmp/t_battery_runtime
+          c++ -std=c++17 -Wall -Wextra -o /tmp/t_service_settings_echo tests/test_service_settings_echo.cpp && /tmp/t_service_settings_echo
+          cd ../../tests
+          c++ -std=c++17 -w -I. eap_norestart_host_test.cpp -o /tmp/t_eap && /tmp/t_eap
+          c++ -std=c++17 -w extras_host_test.cpp -o /tmp/t_extras && /tmp/t_extras
+          c++ -std=c++17 -w sru_host_test.cpp -o /tmp/t_sru && /tmp/t_sru
+          c++ -std=c++17 -w stalkless_strobe_host_test.cpp -o /tmp/t_stalkless && /tmp/t_stalkless
+          c++ -std=c++17 -w strobe_gesture_host_test.cpp -o /tmp/t_gesture && /tmp/t_gesture
+
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.6.0
+
+      - name: Install ESP32 core 3.3.12
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+
+      - name: Compile REV3
+        run: |
+          cp -R source/p4can-3390-eapnr "$RUNNER_TEMP/P4-CAN-Universal-v3.39.0-eapnr"
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" \
+            --build-path "$RUNNER_TEMP/build-rev3" --output-dir "$RUNNER_TEMP/out-rev3" \
+            "$RUNNER_TEMP/P4-CAN-Universal-v3.39.0-eapnr"
+
+      - name: Compile REV1
+        run: |
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32p4:ChipVariant=prev3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" \
+            --build-path "$RUNNER_TEMP/build-rev1" --output-dir "$RUNNER_TEMP/out-rev1" \
+            "$RUNNER_TEMP/P4-CAN-Universal-v3.39.0-eapnr"
