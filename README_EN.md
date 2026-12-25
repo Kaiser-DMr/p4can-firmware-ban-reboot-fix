@@ -96,14 +96,18 @@ Regenerate embedded web resources after editing dashboards: run `python3 tools/b
 - `source/p4can-3390-eapnr/`: v3.39.0 baseline + all ports (recommended)
 - `source/p4can-3353-zh-eapnr4/`, `source/p4can-3353-en-eapnr4/`, `source/t2can-3303-batt2/`: older / T2CAN sources (rollback)
 - `docs/`: root-cause notes, API notes, porting notes and release history
-- `tests/`: host tests for replay, SRU, strobes, TPMS/battery; [`NOTICE.md`](NOTICE.md) lists third-party notices, [`LICENSE`](LICENSE) is GPL-3.0
+- `tests/`: legacy v3.35.3 host tests (eap_norestart / SRU / strobes); v3.39.0 tests live in `source/p4can-3390-eapnr/tests/`; [`NOTICE.md`](NOTICE.md) lists third-party notices, [`LICENSE`](LICENSE) is GPL-3.0
 
 ## Verification and limits
 
-- **Verified**: both v3.39.0 packages (REV3 / REV1) compile; trilingual dashboard JS passes syntax checks and embedded gzip matches the HTML sources; battery pure/runtime tests and SRU host tests pass.
+- **Verified**: both v3.39.0 packages (REV3 / REV1) compile with arduino-cli 1.6.0 + arduino-esp32 3.3.12; trilingual dashboard JS passes syntax checks and embedded gzip matches the HTML sources; battery pure/runtime, service_settings and SRU host tests pass. The release binaries are not bit-identical to a clean rebuild from source — see "Build reproducibility" below.
 - **Not vehicle-validated**: the ported modules (TPMS, battery, Wi-Fi relay/power, feature switch, reboot record, SRU tweaks) and upstream v3.39.0 changes (lighting, seats, SmartShift v6, R79) have only been compiled and host-tested. Wi-Fi relay/power has not been run on a board with a C6 either.
 - **SRU limit**: replacing phone coordinates in `0x3DB` with vehicle coordinates from `0x309` only fools the car-side distance check. The ~15 m phone geofence enforced by the Tesla App in China (2026.26+) lives on the phone side; CAN rewriting cannot bypass it. Do not treat SRU as arbitrary-range remote control; stay parked, watch the car, and be ready to release.
 - **Safety**: seats, shifting, lighting and summon can move the vehicle. Test first in Park on a closed course; do not use strobes or forced high beam on public roads.
+
+## Build reproducibility
+
+The README command builds a working `.bin`, but it is **not byte-identical** to the released package: the release embeds the build path `/tmp/fwbuild390final/P4-CAN-Universal-v3.39.0-eapnr` and build time (`strings` shows both), and the rebuilt image is 16 bytes smaller. See [`docs/build-reproducibility.md`](docs/build-reproducibility.md) for numbers and options.
 
 ## License
 

@@ -1,4 +1,4 @@
-// Host test for service_settings.h (eapnr4): 0x331 per-frame rewrite + Model Y L guard.
+// Host test for service_settings.h (v3.39.0 port): 0x331 rewrite counters and the restore switch.
 //   c++ -std=c++17 -Wall -Wextra -o /tmp/t tests/test_service_settings_echo.cpp && /tmp/t
 #include <cassert>
 #include <cstdint>
@@ -13,6 +13,7 @@ using esp_err_t = int;
 #define pdMS_TO_TICKS(x) (x)
 constexpr int pdTRUE = 1, ESP_OK = 0, ESP_ERR_INVALID_STATE = 0x103, ESP_ERR_TIMEOUT = 0x107;
 constexpr uint8_t P4_BODY = 0, P4_CHASSIS = 1, P4_PARTY = 2;
+constexpr uint8_t P4_CAN_TX_SOURCE_TLSSC_RESTORE = 0xf1u;
 
 static uint32_t fakeNow = 1000;
 static uint32_t millis() { return fakeNow; }
@@ -30,8 +31,8 @@ static struct { uint32_t epoch = 7; } canTxBarrierState;
 static uint32_t canTxEpochSnapshot() { return canTxBarrierState.epoch; }
 
 struct CanFrame { uint8_t bus = 0; uint32_t can_id = 0; uint8_t can_dlc = 0; uint8_t data[8] = {}; };
-static int sent = 0; static esp_err_t nextErr = ESP_OK; static CanFrame last;
-static esp_err_t p4CanSendFrame(const CanFrame *f) { assert(held); last = *f; sent++; return nextErr; }
+static int sent = 0; static esp_err_t nextErr = ESP_OK; static CanFrame last; static uint8_t lastSource = 0;
+static esp_err_t p4CanSendFrame(const CanFrame *f, uint8_t source = 0u) { assert(held); last = *f; lastSource = source; sent++; return nextErr; }
 
 static bool savedRestore = false, writeOk = true;
 struct Preferences {
@@ -59,27 +60,17 @@ int main() {
   reset();
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
   assert(sent == 1 && last.bus == P4_CHASSIS && last.can_id == 0x331 && last.can_dlc == 6);
+  assert(lastSource == P4_CAN_TX_SOURCE_TLSSC_RESTORE);
   assert(last.data[0] == 0x1B && memcmp(last.data + 1, stock + 1, 5) == 0);
   assert(chinaRestoreTxOk == 1 && chinaRestoreLastTxMs == fakeNow && chinaRestoreLastStock0 == 0x09);
   uint8_t top[6]; memcpy(top, stock, 6); top[0] = 0xC9;
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, top, 7, fakeNow);
   assert(last.data[0] == 0xDB);
 
-  // Car already sends the target value: no duplicate frame.
+  // Car already sends the target value: no duplicate frame, counted as already.
   reset();
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, already, 7, fakeNow);
   assert(sent == 0 && chinaRestoreAlready == 1 && chinaRestoreTxOk == 0);
-
-  // Model Y L: never rewrites, and the switch cannot be turned on.
-  reset(); isYl = true;
-  chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
-  assert(sent == 0 && !chinaRestoreActive());
-  chinaRestoreEnabled = false;
-  const char *note = nullptr;
-  assert(!serviceSettingsSetRestore(true, note) && strcmp(note, "profile-unsupported") == 0 && !chinaRestoreEnabled);
-  // ...but turning it off is always allowed.
-  chinaRestoreEnabled = true;
-  assert(serviceSettingsSetRestore(false, note) && !chinaRestoreEnabled);
 
   // Disabled: nothing at all, not even counters.
   reset(); chinaRestoreEnabled = false;
@@ -95,17 +86,19 @@ int main() {
   reset(); passive = true;
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
   assert(sent == 0 && chinaRestoreGated == 1);
+
+  // Frames rejected by the cheap validity filter are not counted at all.
   reset();
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 6, fakeNow);          // stale epoch
-  assert(sent == 0 && chinaRestoreGated == 1);
+  assert(sent == 0 && chinaRestoreGated == 0);
   reset();
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow - 200);    // frame older than 100 ms
-  assert(sent == 0 && chinaRestoreGated == 1);
+  assert(sent == 0 && chinaRestoreGated == 0);
 
-  // TX queue full is busy; any other error is a failure.
+  // Any send error is a failure (the v3.39.0 port has no separate busy return).
   reset(); nextErr = ESP_ERR_TIMEOUT;
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
-  assert(chinaRestoreBusy == 1 && chinaRestoreTxFail == 0 && chinaRestoreLastTxMs == 0);
+  assert(chinaRestoreTxFail == 1 && chinaRestoreLastTxMs == 0);
   reset(); nextErr = ESP_ERR_INVALID_STATE;
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
   assert(chinaRestoreTxFail == 1 && chinaRestoreLastTxMs == 0);
@@ -114,15 +107,36 @@ int main() {
   reset();
   chinaRestoreEcho(P4_PARTY, 0x331, 6, stock, 7, fakeNow);
   chinaRestoreEcho(P4_CHASSIS, 0x332, 6, stock, 7, fakeNow);
-  chinaRestoreEcho(P4_CHASSIS, 0x331, 8, stock, 7, fakeNow);
+  chinaRestoreEcho(P4_CHASSIS, 0x331, 7, stock, 7, fakeNow);
   chinaRestoreEcho(P4_CHASSIS, 0x331, 6, nullptr, 7, fakeNow);
   assert(sent == 0 && chinaRestoreBusy == 0 && chinaRestoreGated == 0 && chinaRestoreAlready == 0);
 
+  // Model Y L uses the PARTY route: the CHASSIS frame is ignored, the PARTY frame rewrites.
+  reset(); isYl = true;
+  chinaRestoreEcho(P4_CHASSIS, 0x331, 6, stock, 7, fakeNow);
+  assert(sent == 0);
+  chinaRestoreEcho(P4_PARTY, 0x331, 6, stock, 7, fakeNow);
+  assert(sent == 1 && last.bus == P4_PARTY && last.data[0] == 0x1B);
+
   // Save failure is reported and leaves the state alone.
   reset(); chinaRestoreEnabled = false; writeOk = false;
-  assert(!serviceSettingsSetRestore(true, note) && strcmp(note, "save-failed") == 0 && !chinaRestoreEnabled);
+  assert(!serviceSettingsSetRestore(true) && !chinaRestoreEnabled);
   writeOk = true;
-  assert(serviceSettingsSetRestore(true, note) && chinaRestoreEnabled && savedRestore);
+  assert(serviceSettingsSetRestore(true) && chinaRestoreEnabled && savedRestore);
+  assert(serviceSettingsSetRestore(false) && !chinaRestoreEnabled && !savedRestore);
+  chinaRestoreEnabled = false; savedRestore = true;
+  serviceSettingsLoad();
+  assert(chinaRestoreEnabled);
+
+  // A busy barrier mutex rejects the switch change without touching state.
+  reset(); chinaRestoreEnabled = false; mutexBusy = true;
+  assert(!serviceSettingsSetRestore(true) && !chinaRestoreEnabled);
+  mutexBusy = false;
+
+  // serviceSettingsEnter sends one 0x339 frame when all gates are open.
+  reset(); sent = 0;
+  assert(serviceSettingsEnter() == ESP_OK && sent == 1 && last.can_id == 0x339);
+  assert(last.bus == P4_BODY && last.can_dlc == 8 && last.data[5] == 0x80);
 
   assert(!held);
   printf("service_settings echo: all assertions passed\n");

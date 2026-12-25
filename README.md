@@ -96,14 +96,18 @@ arduino-cli compile \
 - `source/p4can-3390-eapnr/`：v3.39.0 基线 + 全部移植（当前推荐）
 - `source/p4can-3353-zh-eapnr4/`、`source/p4can-3353-en-eapnr4/`、`source/t2can-3303-batt2/`：旧版与 T2CAN 源码（回滚）
 - `docs/`：根因、接口、移植说明与历史版本记录
-- `tests/`：补发、SRU、爆闪、胎压/电池主机测试；[`NOTICE.md`](NOTICE.md) 为第三方声明，[`LICENSE`](LICENSE) 为 GPL-3.0
+- `tests/`：v3.35.3 时期的旧主机测试（`eap_norestart` / `sru` / 爆闪等）；v3.39.0 的测试在 `source/p4can-3390-eapnr/tests/`；[`NOTICE.md`](NOTICE.md) 为第三方声明，[`LICENSE`](LICENSE) 为 GPL-3.0
 
 ## 验证与边界
 
-- **已验证**：v3.39.0 两包（REV3 / REV1）编译通过；三语网页 JS 语法检查通过、内嵌 gzip 与 HTML 一致；电池纯逻辑/运行时测试与 SRU 主机测试全部通过。
+- **已验证**：v3.39.0 两包（REV3 / REV1）用 arduino-cli 1.6.0 + arduino-esp32 3.3.12 编译通过；三语网页 JS 语法检查通过、内嵌 gzip 与 HTML 一致；电池纯逻辑/运行时、service_settings 与 SRU 主机测试通过。发布包与从源码重编的结果不是逐字节一致，见下方「构建可复现性」。
 - **未实车验证**：本次移植模块（胎压、电池、Wi-Fi 中继/电源、功能开关、重启记录、SRU 修正）以及上游 v3.39.0 自带的灯光/座椅/SmartShift v6/R79 改动，都只做了编译与主机逻辑测试；Wi-Fi 中继/电源也未在带 C6 的板子上实机跑过。
 - **SRU 的边界**：把 `0x3DB` 手机坐标替换成 `0x309` 车坐标只能骗过车端距离判断；中国区 2026.26 之后 Tesla App 侧的 15 米手机定位圈属于手机端判定，CAN 改写无法绕过，请勿把它当作「任意距离遥控」。驻车并全程观察车辆，随时准备松手。
 - **操作安全**：涉及座椅、换挡、灯光与召唤的功能会让车动作，首次请在 P 挡、封闭场地确认周围安全再试；不要在公共道路使用爆闪或强制远光。
+
+## 构建可复现性
+
+按 README 的命令可以编出可用的 `.bin`，但与 `firmware/` 的发布包**不是逐字节相同**：发布包嵌入了编译路径 `/tmp/fwbuild390final/P4-CAN-Universal-v3.39.0-eapnr` 与编译时间（`strings` 可见），重编产物大小也差 16 字节。具体数字和复现方法见 [`docs/build-reproducibility.md`](docs/build-reproducibility.md)。
 
 ## 许可
 
